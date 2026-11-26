@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type QuotationItem, type Warehouse } from '../api';
+import { api, type QuotationItem, type QuotationPo, type Warehouse } from '../api';
 import { showToast } from '../lib/savePdf';
 
 const addDays = (iso: string, days: number) => {
@@ -14,7 +14,15 @@ const addDays = (iso: string, days: number) => {
  * the items and quantities billed, and the payment due date. The list starts with what is still left to invoice
  * (ordered on the POs minus earlier invoices); the payment due date starts as the invoice date plus the quotation's
  * payment due days and can be changed.
+ *
+ * The invoice is against one customer PO: only that PO's items, and at most what it still has open. Each line starts
+ * at what can be sent now (what is left, but no more than the warehouse holds); whatever is not sent stays pending and
+ * shows on the Waiting orders page until the stock comes in. After saving, the dialog shows what left the warehouse,
+ * what is still pending and the stock that is left.
  */
+type StockRow = { tracked: boolean; on_hand: number; available: number; serials?: { id: number; serial_number: string }[] };
+type Row = { id: number; checked: boolean; qty: string };
+const q3 = (n: number) => Math.round(n * 1000) / 1000;
 export function InvoiceModal({
   quotationId,
   quotationNumber,
@@ -23,6 +31,8 @@ export function InvoiceModal({
   invoiced,
   dueDays,
   prefill,
+  pos = [],
+  invoicedByPo = {},
   onClose,
   onSaved,
 }: {
@@ -37,6 +47,10 @@ export function InvoiceModal({
   dueDays: number;
   /** Dispatch from the waiting orders: the items to tick and how many of each, per quotation item id. */
   prefill?: Record<number, number> | null;
+  /** The POs received, with what each ordered. The invoice is against one of them. */
+  pos?: QuotationPo[];
+  /** Quantities already billed against each PO: PO id -> quotation item id -> qty. */
+  invoicedByPo?: Record<number, Record<number, number>>;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -47,23 +61,45 @@ export function InvoiceModal({
   const [dueTouched, setDueTouched] = useState(false);
   const [notes, setNotes] = useState('');
   const hasOrders = Object.keys(ordered).length > 0;
-  const limitOf = (it: QuotationItem) => (hasOrders ? ordered[it.id as number] || 0 : Number(it.qty));
-  const leftOf = (it: QuotationItem) => Math.max(0, limitOf(it) - (invoiced[it.id as number] || 0));
+  const poOrdered = (po: QuotationPo | undefined, itemId: number) => (po ? po.items.filter((x) => x.quotation_item_id === itemId).reduce((a, x) => a + Number(x.qty), 0) : 0);
+  const poLeftOf = (po: QuotationPo, itemId: number) => Math.max(0, poOrdered(po, itemId) - (invoicedByPo[po.id]?.[itemId] || 0));
+  // Against which PO: the only one; for a dispatch the oldest PO that still has the dispatched items open; else the oldest with anything open.
+  const [poId, setPoId] = useState<number | ''>(() => {
+    if (pos.length === 0) return '';
+    if (pos.length === 1) return pos[0].id;
+    const open = (po: QuotationPo) => po.items.some((x) => poLeftOf(po, x.quotation_item_id) > 0 && (!prefill || Number(prefill[x.quotation_item_id]) > 0));
+    return (pos.find(open) || pos.find((po) => po.items.some((x) => poLeftOf(po, x.quotation_item_id) > 0)) || pos[0]).id;
+  });
+  const po = pos.find((p) => p.id === poId);
+  const limitOf = (it: QuotationItem) => (po ? poOrdered(po, it.id as number) : hasOrders ? ordered[it.id as number] || 0 : Number(it.qty));
+  const alreadyOf = (it: QuotationItem) => (po ? invoicedByPo[po.id]?.[it.id as number] || 0 : invoiced[it.id as number] || 0);
+  // Left to invoice: on the chosen PO, and never more than the quotation as a whole still has open.
+  const leftOf = (it: QuotationItem) => {
+    const id = it.id as number;
+    const overall = Math.max(0, (hasOrders ? ordered[id] || 0 : Number(it.qty)) - (invoiced[id] || 0));
+    return q3(po ? Math.min(poLeftOf(po, id), overall) : overall);
+  };
   const lines = items.filter((it) => it.id !== undefined && limitOf(it) > 0);
-  const [rows, setRows] = useState(() =>
-    lines.map((it) => {
-      const id = it.id as number;
-      if (prefill) {
-        const want = Math.min(Number(prefill[id]) || 0, leftOf(it));
-        return { id, checked: want > 0, qty: want > 0 ? String(want) : '' };
-      }
-      return { id, checked: leftOf(it) > 0, qty: String(leftOf(it) || '') };
-    })
-  );
   // The warehouse the goods leave from, and the stock each line has there.
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [warehouseId, setWarehouseId] = useState<number | ''>('');
-  const [stock, setStock] = useState<Record<number, { tracked: boolean; on_hand: number; available: number; serials?: { id: number; serial_number: string }[] }> | null>(null);
+  const [stock, setStock] = useState<Record<number, StockRow> | null>(null);
+  // What can go now: what is left, but a stock item no more than the warehouse holds (a dispatch asks for its own amount).
+  const sendNow = (it: QuotationItem, st: Record<number, StockRow> | null) => {
+    const id = it.id as number;
+    let want = leftOf(it);
+    if (prefill) want = Math.min(Number(prefill[id]) || 0, want);
+    const s = st?.[id];
+    if (s?.tracked) want = Math.min(want, Math.max(0, s.available));
+    return q3(want);
+  };
+  const defaultRows = (st: Record<number, StockRow> | null): Row[] =>
+    lines.map((it) => {
+      const want = sendNow(it, st);
+      return { id: it.id as number, checked: want > 0, qty: want > 0 ? String(want) : '' };
+    });
+  const [rows, setRows] = useState<Row[]>(() => defaultRows(null));
+  const [saved, setSaved] = useState<{ number: string; poNumber: string | null; warehouse: string | null; lines: { label: string; sent: number; pending: number; stockLeft: number | null }[] } | null>(null);
   // Serial numbers picked per line (products kept by serial number, such as Mettler instruments).
   const [picks, setPicks] = useState<Record<number, number[]>>({});
   const [error, setError] = useState('');
@@ -87,12 +123,24 @@ export function InvoiceModal({
       .stock(quotationId, warehouseId === '' ? undefined : warehouseId)
       .then((r) => {
         if (!live) return;
-        setStock(Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, serials: x.serials }])));
+        const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, serials: x.serials }]));
+        setStock(st);
+        setRows(defaultRows(st));
         if (warehouseId === '' && r.warehouse) setWarehouseId(r.warehouse.id);
       })
       .catch(() => { if (live) setStock(null); });
     return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotationId, warehouseId]);
+  // Another PO: its own items and what it has left.
+  const changePo = (v: number | '') => {
+    setPoId(v);
+    setError('');
+  };
+  useEffect(() => {
+    setRows(defaultRows(stock));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poId]);
 
   // The payment due date follows the invoice date until the user changes it by hand.
   const changeInvoiceDate = (v: string) => {
@@ -146,6 +194,7 @@ export function InvoiceModal({
     if (!invoiceDate) return setError('Enter the invoice date.');
     if (!dueDate) return setError('Enter the payment due date.');
     if (dueDate < invoiceDate) return setError('The payment due date cannot be before the invoice date.');
+    if (pos.length > 0 && !po) return setError('Choose the PO this invoice is against.');
     if (chosen.length === 0) return setError('Tick at least one item on this invoice.');
     if (chosen.some((r) => !(Number(r.qty) > 0))) return setError('Every ticked item needs a quantity above 0.');
     // Stock: items linked to a product leave the warehouse, so there must be enough there.
@@ -172,20 +221,80 @@ export function InvoiceModal({
         invoice_date: invoiceDate,
         payment_due_date: dueDate,
         warehouse_id: warehouseId === '' ? undefined : warehouseId,
+        quotation_po_id: po ? po.id : undefined,
         notes: notes.trim() || undefined,
         items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty) })),
         serials: Object.fromEntries(chosen.filter((r) => serialsNeeded(r.id, r.qty) > 0).map((r) => [r.id, picks[r.id] || []])),
       });
       const out = res?.stock?.deducted ? ` ${res.stock.deducted} ${res.stock.deducted === 1 ? 'item' : 'items'} taken out of ${res.stock.warehouse}.` : '';
       showToast(`Invoice ${invoiceNumber.trim()} recorded for ${quotationNumber}. Payment due ${dueDate}.${out}`);
+      // What left, what is still pending, and the stock that is left, per line of this invoice and of the PO.
+      const wh = warehouses.find((w) => w.id === warehouseId)?.name || res?.stock?.warehouse || null;
+      setSaved({
+        number: invoiceNumber.trim(),
+        poNumber: res?.po_number ?? po?.po_number ?? null,
+        warehouse: wh,
+        lines: lines.map((it) => {
+          const id = it.id as number;
+          const r = rows.find((x) => x.id === id);
+          const sent = r?.checked ? Number(r.qty) || 0 : 0;
+          const st = stock?.[id];
+          return { label: it.part_no || it.description || 'Item', sent, pending: q3(Math.max(0, leftOf(it) - sent)), stockLeft: st?.tracked ? q3(st.available - sent) : null };
+        }),
+      });
       onSaved();
-      onClose();
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Could not save the invoice. Please try again.');
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  if (saved) {
+    const waiting = saved.lines.filter((l) => l.pending > 0);
+    return (
+      <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Invoice saved">
+        <div className="ts-modal max-w-3xl w-full flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
+          <div className="flex justify-between items-start gap-3">
+            <div>
+              <h3 className="m-0 text-[15px] font-medium text-fg">Invoice {saved.number} saved</h3>
+              <p className="ts-muted m-0 mt-1.5 text-[13px]">
+                {quotationNumber}
+                {saved.poNumber ? ` · against PO ${saved.poNumber}` : ''}
+                {saved.warehouse ? ` · stock from ${saved.warehouse}` : ''}
+              </p>
+            </div>
+            <button type="button" className="ts-btn ts-ghost ts-xs !px-2.5" aria-label="Close" onClick={onClose}>×</button>
+          </div>
+          <div className="ts-tblwrap">
+            <table className="ts-tbl">
+              <thead>
+                <tr><th>Item</th><th className="text-right">Sent now</th><th className="text-right">Still pending</th><th className="text-right">Stock left</th></tr>
+              </thead>
+              <tbody>
+                {saved.lines.map((l, i) => (
+                  <tr key={i}>
+                    <td>{l.label}</td>
+                    <td className="text-right num">{l.sent}</td>
+                    <td className={`text-right num ${l.pending > 0 ? 'text-bad' : ''}`}>{l.pending}</td>
+                    <td className="text-right num">{l.stockLeft === null ? '—' : l.stockLeft}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[13px] m-0 text-subtle">
+            {waiting.length
+              ? `${waiting.length} ${waiting.length === 1 ? 'item is' : 'items are'} still pending. ${waiting.length === 1 ? 'It shows' : 'They show'} on the Waiting orders page; when the stock comes in, dispatch ${waiting.length === 1 ? 'it' : 'them'} with another invoice on this quotation.`
+              : 'Everything on this PO has been invoiced.'}
+          </p>
+          <div className="flex justify-end">
+            <button type="button" className="ts-btn ts-dark ts-xs" onClick={onClose}>Done</button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -220,6 +329,24 @@ export function InvoiceModal({
           </div>
         </div>
 
+        {pos.length > 0 && (
+          <div className="ts-fld">
+            <label htmlFor="inv-po">Against PO *</label>
+            <select id="inv-po" className="ts-fi" value={poId} onChange={(e) => changePo(e.target.value ? Number(e.target.value) : '')}>
+              {pos.length > 1 && <option value="">Choose the PO…</option>}
+              {pos.map((p) => {
+                const open = p.items.reduce((a, x) => a + poLeftOf(p, x.quotation_item_id), 0);
+                return (
+                  <option key={p.id} value={p.id}>
+                    PO {p.po_number} · {String(p.po_date || '').slice(0, 10)} · {open > 0 ? `${q3(open)} units open` : 'fully invoiced'}
+                  </option>
+                );
+              })}
+            </select>
+            <small className="ts-hint">Only this PO's items are listed. If the customer reuses this PO for a new order, add the items to it first (Add more to this PO).</small>
+          </div>
+        )}
+
         <div className="ts-fld">
           <label htmlFor="inv-wh">Goods leave from (warehouse)</label>
           <select id="inv-wh" className="ts-fi" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value ? Number(e.target.value) : '')}>
@@ -233,6 +360,9 @@ export function InvoiceModal({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <b className="text-[13px] text-fg">Items on this invoice ({chosen.length} of {rows.length})</b>
             <span className="flex gap-2">
+              <button type="button" className="ts-btn ts-ghost ts-xs" title="Each line: what is left, but no more than is in stock" onClick={() => setRows(defaultRows(stock))}>
+                What's in stock
+              </button>
               <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setRows(lines.map((it) => ({ id: it.id as number, checked: leftOf(it) > 0, qty: String(leftOf(it) || '') })))}>
                 Everything left
               </button>
@@ -242,7 +372,7 @@ export function InvoiceModal({
             </span>
           </div>
           {rows.length === 0 ? (
-            <p className="ts-muted text-[13px]">No ordered items to invoice.</p>
+            <p className="ts-muted text-[13px]">{po ? `Nothing on PO ${po.po_number} to invoice.` : 'No ordered items to invoice.'}</p>
           ) : (
             <div className="flex flex-col gap-1.5">
               {lines.map((it) => {
@@ -254,9 +384,15 @@ export function InvoiceModal({
                     <span className="flex-1 min-w-0 text-[13px]">
                       <b className="text-fg">{it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
                       <small className="block text-[11.5px] text-subtle">
-                        {hasOrders ? 'Ordered' : 'Quoted'} {limitOf(it)}
-                        {invoiced[it.id as number] ? ` · already invoiced ${invoiced[it.id as number]}` : ''} · left {left}
+                        {po ? `On PO ${po.po_number}` : hasOrders ? 'Ordered' : 'Quoted'} {limitOf(it)}
+                        {alreadyOf(it) ? ` · already sent ${alreadyOf(it)}` : ''} · left {left}
                       </small>
+                      {r.checked && Number(r.qty) > 0 && Number(r.qty) < left - 1e-9 && (
+                        <small className="block text-[11.5px] text-subtle">{q3(left - Number(r.qty))} will wait for stock (shows on Waiting orders)</small>
+                      )}
+                      {!r.checked && left > 0 && (
+                        <small className="block text-[11.5px] text-subtle">Not on this invoice: {left} stays pending</small>
+                      )}
                       {stock && (
                         <small className={`block text-[11.5px] ${stock[it.id as number]?.tracked && r.checked && Number(r.qty) > (stock[it.id as number]?.available ?? 0) ? 'text-bad' : 'text-subtle'}`}>
                           {stock[it.id as number]?.tracked ? `In stock here: ${stock[it.id as number].available}` : 'Not tracked in stock'}

@@ -185,6 +185,22 @@ export async function updatePo(req, res) {
     } catch {
       invoiced = []; // no invoices table yet (migration 012): nothing to protect
     }
+    // Invoices against this PO (migration 021) need this PO itself to still order what they billed.
+    let onThisPo = [];
+    try {
+      onThisPo = await db
+        .prepare(`SELECT ii.quotation_item_id, SUM(ii.qty)::float8 AS qty FROM quotation_invoice_item ii JOIN quotation_invoice i ON i.id = ii.quotation_invoice_id WHERE i.quotation_po_id = ? GROUP BY ii.quotation_item_id`)
+        .all(poId);
+    } catch {
+      onThisPo = []; // migration 021 not applied: invoices are not tied to a PO
+    }
+    const newQty = new Map(parsed.items.map((it) => [it.quotation_item_id, it.qty]));
+    for (const inv of onThisPo) {
+      if (Number(inv.qty) > (newQty.get(Number(inv.quotation_item_id)) || 0) + 1e-9) {
+        const line = lines.find((l) => Number(l.id) === Number(inv.quotation_item_id));
+        return res.status(409).json({ error: `${line?.part_no || line?.description || 'An item'}: ${inv.qty} already invoiced against this PO, so it must order at least that many.` });
+      }
+    }
     if (invoiced.length) {
       const others = await db
         .prepare(`SELECT pi.quotation_item_id, SUM(pi.qty)::float8 AS qty FROM quotation_po_item pi JOIN quotation_po p ON p.id = pi.quotation_po_id WHERE p.quotation_id = ? AND p.id <> ? GROUP BY pi.quotation_item_id`)
@@ -222,6 +238,14 @@ export async function deletePo(req, res) {
   try {
     if (!isId(req.params.id) || !isId(req.params.poId)) return res.status(400).json({ error: 'Invalid id' });
     const id = Number(req.params.id);
+    // A PO that invoices were raised against stays: remove those invoices first (migration 021).
+    let billed = 0;
+    try {
+      billed = Number((await db.prepare(`SELECT COUNT(*) AS n FROM quotation_invoice WHERE quotation_po_id = ? AND quotation_id = ?`).get(Number(req.params.poId), id))?.n || 0);
+    } catch {
+      billed = 0; // migration 021 not applied
+    }
+    if (billed > 0) return res.status(409).json({ error: `This PO has ${billed} ${billed === 1 ? 'invoice' : 'invoices'} against it. Remove ${billed === 1 ? 'that invoice' : 'those invoices'} first.` });
     const del = await db.prepare(`DELETE FROM quotation_po WHERE id = ? AND quotation_id = ?`).run(Number(req.params.poId), id);
     if (!del.changes) return res.status(404).json({ error: 'PO not found' });
     // With no PO left the quotation is back to "sent".

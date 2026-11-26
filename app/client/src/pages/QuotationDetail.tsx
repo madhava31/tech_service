@@ -7,6 +7,8 @@ import { DownloadIcon, FileTextIcon, MailIcon, PencilIcon, Trash2 } from 'lucide
 import { SendEmailModal } from '../components/SendEmailModal';
 import { POReceivedModal } from '../components/POReceivedModal';
 import { InvoiceModal } from '../components/InvoiceModal';
+import { EditPoReceivedModal } from '../components/EditPoReceivedModal';
+import { dispatchState } from '../lib/dispatch';
 import { PIEditModal } from '../components/PIEditModal';
 import { NegotiateModal } from '../components/NegotiateModal';
 import { quotationStatusLabel } from '../lib/quotationStatus';
@@ -48,6 +50,10 @@ export default function QuotationDetail() {
   const [invList, setInvList] = useState<QuotationInvoiceList | null>(null);
   const [invModalOpen, setInvModalOpen] = useState(false);
   const [invBusy, setInvBusy] = useState<number | null>(null);
+  // "Add more to this PO": a customer who reuses one PO for a later order.
+  const [editPoId, setEditPoId] = useState<number | null>(null);
+  // Stock per quotation line in the default warehouse, for the "Dispatch from warehouse" button.
+  const [lineStock, setLineStock] = useState<Record<number, { tracked: boolean; available: number }> | null>(null);
   // "Dispatch" from the waiting orders opens the invoice dialog with the items that can ship, already filled in.
   const [searchParams, setSearchParams] = useSearchParams();
   const [dispatchPrefill, setDispatchPrefill] = useState<Record<number, number> | null>(null);
@@ -62,6 +68,22 @@ export default function QuotationDetail() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [followUps, setFollowUps] = useState<QuotationFollowUp[] | null>(null);
+  // Quantities per quotation item: ordered on all POs, already invoiced in total, and invoiced per PO.
+  const orderedByItem = (poList?.pos || []).reduce<Record<number, number>>((acc, p) => {
+    for (const it of p.items) acc[it.quotation_item_id] = (acc[it.quotation_item_id] || 0) + Number(it.qty);
+    return acc;
+  }, {});
+  const invoicedByItem = (invList?.invoices || []).reduce<Record<number, number>>((acc, inv) => {
+    for (const it of inv.items) acc[it.quotation_item_id] = (acc[it.quotation_item_id] || 0) + Number(it.qty);
+    return acc;
+  }, {});
+  const invoicedByPo = (invList?.invoices || []).reduce<Record<number, Record<number, number>>>((acc, inv) => {
+    if (!inv.quotation_po_id) return acc;
+    const m = (acc[inv.quotation_po_id] ||= {});
+    for (const it of inv.items) m[it.quotation_item_id] = (m[it.quotation_item_id] || 0) + Number(it.qty);
+    return acc;
+  }, {});
+  const dispatch = quotation && lineStock ? dispatchState(quotation.items || [], orderedByItem, invoicedByItem, lineStock) : null;
   const [followUpsError, setFollowUpsError] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
   const [followUpNotes, setFollowUpNotes] = useState('');
@@ -98,6 +120,10 @@ export default function QuotationDetail() {
     api.quotations.get(quotationId).then(setQuotation).catch((e) => setError(e.message));
     api.quotations.poReceived.list(quotationId).then(setPoList).catch(() => setPoList(null));
     api.quotations.invoices.list(quotationId).then(setInvList).catch(() => setInvList(null));
+    api.quotations.invoices
+      .stock(quotationId)
+      .then((r) => setLineStock(Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, available: x.available }]))))
+      .catch(() => setLineStock(null));
     api.quotations.revisions(quotationId).then(setRevs).catch(() => setRevs(null));
     api.purchaseOrders.list().then((all) => setPos(all.filter((p) => p.quotation_id === quotationId)));
     api.performaInvoices.list().then((all) => setPis(all.filter((p) => p.quotation_id === quotationId)));
@@ -407,6 +433,24 @@ export default function QuotationDetail() {
                     {invList.invoices.length ? '+ Invoice (another)' : 'Invoice'}
                   </button>
                 )}
+                {st === 'accepted' && invList !== null && dispatch && dispatch.pendingLines > 0 && (
+                  dispatch.ready ? (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => { setDispatchPrefill(dispatch.prefill); setInvModalOpen(true); }}
+                      className="ts-btn ts-xs"
+                      style={{ background: 'rgb(var(--good))', color: 'rgb(var(--surface))' }}
+                      title="Everything still pending is in stock: opens the invoice with all of it filled in"
+                    >
+                      Dispatch from warehouse
+                    </button>
+                  ) : (
+                    <span className="text-[12.5px] text-subtle" title="The Dispatch button appears when every pending item is in stock">
+                      {dispatch.inStockLines} of {dispatch.pendingLines} pending {dispatch.pendingLines === 1 ? 'item' : 'items'} in stock
+                    </span>
+                  )
+                )}
                 {(st === 'draft' || st === 'sent' || st === 'negotiation') && !manual && (
                   <button type="button" disabled={busyAction !== null} onClick={() => setStatus('rejected')} className="ts-btn ts-dark ts-xs">
                     {busyAction === 'rejected' ? 'Marking as Rejected…' : 'Mark as Rejected'}
@@ -519,6 +563,9 @@ export default function QuotationDetail() {
                   <span className="text-[12.5px] text-subtle">{fmtDay(p.po_date)}</span>
                   <span className="ts-pill ts-up">{p.ordered_items === poList.quoted_items ? 'All items' : `${p.ordered_items} of ${poList.quoted_items} items`}</span>
                   <span className="ts-grow" />
+                  <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setEditPoId(p.id)} title="The customer reuses this PO for a new order: add items or quantity to it, then invoice again">
+                    + Add more to this PO
+                  </button>
                   <button
                     type="button"
                     className="ts-btn ts-ghost ts-xs"
@@ -535,11 +582,27 @@ export default function QuotationDetail() {
                 <div className="mt-1.5 text-[12.5px] text-subtle">
                   {p.items.map((it) => `${it.part_no || it.description} × ${it.qty}${Number(it.qty) !== Number(it.quoted_qty) ? ` (quoted ${it.quoted_qty})` : ''}`).join('  ·  ')}
                 </div>
+                {Object.keys(invoicedByPo[p.id] || {}).length > 0 && (
+                  <div className="mt-1 text-[12px] text-subtle">
+                    Invoiced on this PO:{' '}
+                    {p.items
+                      .map((it) => {
+                        const sent = invoicedByPo[p.id]?.[it.quotation_item_id] || 0;
+                        const left = Math.max(0, Number(it.qty) - sent);
+                        return `${it.part_no || it.description} sent ${sent}${left > 0 ? `, ${left} pending` : ''}`;
+                      })
+                      .join('  ·  ')}
+                  </div>
+                )}
                 {p.notes && <div className="mt-1 text-[12px] text-faint">{p.notes}</div>}
               </div>
             ))}
           </div>
         </section>
+      )}
+
+      {editPoId !== null && (
+        <EditPoReceivedModal quotationId={quotationId} poId={editPoId} onClose={() => setEditPoId(null)} onSaved={() => { setEditPoId(null); load(); }} />
       )}
 
       {editingPi && <PIEditModal pi={editingPi} onClose={() => setEditingPi(null)} onSaved={() => { setEditingPi(null); load(); }} />}
@@ -550,14 +613,10 @@ export default function QuotationDetail() {
           quotationId={quotationId}
           quotationNumber={quotation.number}
           items={quotation.items || []}
-          ordered={(poList?.pos || []).reduce<Record<number, number>>((acc, p) => {
-            for (const it of p.items) acc[it.quotation_item_id] = (acc[it.quotation_item_id] || 0) + Number(it.qty);
-            return acc;
-          }, {})}
-          invoiced={invList.invoices.reduce<Record<number, number>>((acc, inv) => {
-            for (const it of inv.items) acc[it.quotation_item_id] = (acc[it.quotation_item_id] || 0) + Number(it.qty);
-            return acc;
-          }, {})}
+          ordered={orderedByItem}
+          invoiced={invoicedByItem}
+          pos={poList?.pos || []}
+          invoicedByPo={invoicedByPo}
           dueDays={Number(quotation.payment_due_days ?? 30)}
           onClose={() => { setInvModalOpen(false); setDispatchPrefill(null); }}
           onSaved={load}
@@ -579,6 +638,7 @@ export default function QuotationDetail() {
                 <div className="flex flex-wrap items-center gap-3">
                   <b className="text-fg">Invoice {inv.invoice_number}</b>
                   <span className="text-[12.5px] text-subtle">{fmtDay(inv.invoice_date)}</span>
+                  {inv.po_number && <span className="text-[12.5px] text-subtle">against PO {inv.po_number}</span>}
                   <span className="ts-pill ts-up">Payment due {fmtDay(inv.payment_due_date)}</span>
                   <span className="ts-grow" />
                   <button
@@ -599,7 +659,8 @@ export default function QuotationDetail() {
                 </div>
                 {(inv.stock_movements || []).length > 0 && (
                   <div className="mt-1 text-[12px] text-subtle">
-                    Stock out of {inv.stock_movements![0].warehouse_name}: {inv.stock_movements!.map((m) => `${m.part_no || 'item'} −${m.qty}`).join('  ·  ')}
+                    Stock out of {inv.stock_movements![0].warehouse_name}:{' '}
+                    {inv.stock_movements!.map((m) => `${m.part_no || 'item'} −${m.qty}${m.in_stock_now !== undefined ? ` (${m.in_stock_now} in stock now)` : ''}`).join('  ·  ')}
                   </div>
                 )}
                 {inv.notes && <div className="mt-1 text-[12px] text-faint">{inv.notes}</div>}

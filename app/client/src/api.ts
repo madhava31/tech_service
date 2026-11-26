@@ -410,8 +410,11 @@ export interface QuotationInvoice {
   created_at: string;
   created_by_username: string | null;
   invoiced_items: number;
-  /** The stock that left the warehouse with this invoice. */
-  stock_movements?: { product_id: number; part_no: string | null; qty: number; warehouse_name: string }[];
+  /** The customer PO this invoice is against (migration 021); null for older invoices. */
+  quotation_po_id?: number | null;
+  po_number?: string | null;
+  /** The stock that left the warehouse with this invoice, and what that warehouse holds now. */
+  stock_movements?: { product_id: number; part_no: string | null; qty: number; warehouse_name: string; in_stock_now?: number }[];
   items: { quotation_invoice_id: number; quotation_item_id: number; qty: number; part_no: string | null; description: string; quoted_qty: number }[];
 }
 export interface SerialUnit {
@@ -1492,8 +1495,8 @@ export const api = {
       /** Stock on hand and available of each line, in the warehouse (the default one when none is given). */
       stock: (id: number, warehouseId?: number) =>
         request<{ warehouse: { id: number; name: string } | null; items: { quotation_item_id: number; tracked: boolean; on_hand: number; available: number; serials?: { id: number; serial_number: string }[] }[] }>(`/quotations/${id}/invoice-stock${warehouseId ? `?warehouseId=${warehouseId}` : ''}`),
-      create: async (id: number, data: { invoice_number: string; invoice_date?: string; payment_due_date?: string; notes?: string; warehouse_id?: number; items: { quotation_item_id: number; qty: number }[]; /** Serial numbers picked per quotation item id, for products kept by serial number. */ serials?: Record<number, number[]> }) => {
-        const res = await request<{ id: number; invoice_number: string; payment_due_date: string; invoiced_items: number; stock?: { warehouse: string | null; deducted: number; untracked: number } }>(`/quotations/${id}/invoices`, { method: 'POST', body: JSON.stringify(data) });
+      create: async (id: number, data: { invoice_number: string; invoice_date?: string; payment_due_date?: string; notes?: string; warehouse_id?: number; /** The customer PO this invoice is against. */ quotation_po_id?: number; items: { quotation_item_id: number; qty: number }[]; /** Serial numbers picked per quotation item id, for products kept by serial number. */ serials?: Record<number, number[]> }) => {
+        const res = await request<{ id: number; invoice_number: string; quotation_po_id?: number | null; po_number?: string | null; payment_due_date: string; invoiced_items: number; stock?: { warehouse: string | null; deducted: number; untracked: number } }>(`/quotations/${id}/invoices`, { method: 'POST', body: JSON.stringify(data) });
         clearCache('quotations');
         return res;
       },
