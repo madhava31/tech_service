@@ -9,7 +9,7 @@ import { SalesTeamEditor, type TeamMember } from '../components/SalesTeamEditor'
 import EditableCombo from '../components/EditableCombo';
 import { unitOptions } from '../lib/units';
 import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
-import { GST_RATE_CHOICES, isPerItemGst, lineGstFigures, lineRate, type GstMode } from '../lib/quotationGst';
+import { isPerItemGst, lineGstFigures, lineRate, type GstMode } from '../lib/quotationGst';
 import StockAnalysisWidget from '../components/StockAnalysisWidget';
 
 // A stable key per line, so a line keeps its own state when the lines are re-ordered.
@@ -1414,17 +1414,25 @@ export default function QuotationNew() {
                         <div className="ts-fld">
                           <label>GST %</label>
                           <div className="ts-suffix">
+                            {/* A plain box (no spinner or suggestion arrow), so the rate itself always has room to show. */}
                             <input
-                              type="number"
-                              min="0"
-                              max="100"
-                              step="any"
-                              list="q-gst-rates"
+                              type="text"
+                              inputMode="decimal"
                               className="ts-fi ts-r"
-                              value={it.tax_percent === undefined || it.tax_percent === null ? defaultLineRate : it.tax_percent}
+                              style={{ minWidth: 0 }}
+                              value={it.tax_percent === undefined || it.tax_percent === null ? String(defaultLineRate) : String(it.tax_percent)}
                               onFocus={(e) => e.target.select()}
-                              onChange={(e) => updateItem(idx, { tax_percent: e.target.value === '' ? 0 : Math.min(100, Math.max(0, Number(e.target.value))) })}
+                              onChange={(e) => {
+                                // Digits and one decimal point, at most 100; an empty box is kept while typing and becomes 0 when left.
+                                const raw = e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').slice(0, 6);
+                                updateItem(idx, { tax_percent: raw === '' || raw.endsWith('.') ? raw : Math.min(100, Number(raw)) });
+                              }}
+                              onBlur={() => {
+                                const v = items[idx]?.tax_percent;
+                                if (v === '' || (typeof v === 'string' && v.endsWith('.'))) updateItem(idx, { tax_percent: Math.min(100, Number(String(v).replace(/\.$/, '')) || 0) });
+                              }}
                               aria-label={`GST % of line item ${idx + 1}`}
+                              title="GST % of this line: for example 0, 5, 12, 18 or 28"
                             />
                             <span>%</span>
                           </div>
@@ -1593,11 +1601,6 @@ export default function QuotationNew() {
             </div>
           </section>
         </div>
-
-        {/* The usual GST rates offered in each line's GST % box (any rate from 0 to 100 can be typed) */}
-        <datalist id="q-gst-rates">
-          {GST_RATE_CHOICES.map((r) => <option key={r} value={r} />)}
-        </datalist>
 
         {/* Summary */}
         <aside className="ts-qside">

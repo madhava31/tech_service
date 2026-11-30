@@ -374,7 +374,7 @@ textarea.ts-fi{resize:vertical; min-height:100px; line-height:1.5}
 .ts-ql-a{grid-template-columns:minmax(0,1.6fr) minmax(0,1.2fr) minmax(0,.8fr)}
 .ts-ql-b{grid-template-columns:minmax(70px,.6fr) minmax(96px,.8fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.1fr); align-items:start}
 /* "GST per product": one more column, the line's GST % */
-.ts-ql-b.ts-ql-gst{grid-template-columns:minmax(70px,.6fr) minmax(96px,.8fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(76px,.7fr) minmax(0,1.1fr)}
+.ts-ql-b.ts-ql-gst{grid-template-columns:minmax(70px,.6fr) minmax(96px,.8fr) minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(88px,.7fr) minmax(0,1.1fr)}
 .ts-ltotw{text-align:right; align-items:flex-end}
 /* Sent PO line: Qty | Unit | Price | Disc % | Disc ₹ | Tax | Amount */
 .ts-spo-b{grid-template-columns:minmax(64px,.6fr) minmax(96px,.8fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,.9fr) minmax(120px,1fr) minmax(0,1.2fr); align-items:start}

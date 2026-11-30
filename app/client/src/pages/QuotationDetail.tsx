@@ -250,7 +250,7 @@ export default function QuotationDetail() {
   // "GST per product" (migration 023): each line has its own GST %; such a quotation is never "No GST".
   const perItemGst = isPerItemGst(quotation.items, quotation.pricing_mode === 'lump_sum');
   const quoteRate = Number(quotation.tax_percent || 0);
-  const rateOf = (it: { tax_percent?: number | null }) => (perItemGst ? lineRate(it.tax_percent, quoteRate) : quoteRate);
+  const rateOf = (it: { tax_percent?: number | string | null }) => (perItemGst ? lineRate(it.tax_percent, quoteRate) : quoteRate);
   // "No GST" (saved as GST rate 0): prices are before GST, no GST columns or rows, and the terms say "GST: 18% extra".
   const noGst = !perItemGst && quotation.tax_percent !== undefined && quotation.tax_percent !== null && Number(quotation.tax_percent) === 0;
   // GST per product: the GST per rate, after the overall discount is shared across the lines (as saved and printed).

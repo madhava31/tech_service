@@ -491,7 +491,8 @@ export interface QuotationItem {
   final_unit_price?: number;
   final_line_total?: number;
   /** "GST per product" (migration 023): this line's GST %; null/absent = the quotation's one rate. */
-  tax_percent?: number | null;
+  /** A string only while the user is typing it on the form ("" or "2."). */
+  tax_percent?: number | string | null;
   price: number;
   amount?: number;
   /** Snapshot of the catalogue product when the quotation was saved (quotation module). */
