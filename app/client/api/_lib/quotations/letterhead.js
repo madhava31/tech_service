@@ -61,6 +61,15 @@ export function firmForNumber(number, firms = []) {
   return best;
 }
 
+/**
+ * Sent POs: a TSAPPO... number is the AP firm's (an AP firm before any other); any other number keeps the firm saved on
+ * the PO (or none, which prints the System > Settings details).
+ */
+export function firmForPoNumber(number, firms = []) {
+  if (!inSeries(clean(number), 'TSAPPO')) return null;
+  return firms.find((f) => isApFirm(f)) || null;
+}
+
 const FIRM_FIELDS = {
   firm_name: 'firm_name', firm_code: 'firm_code', firm_legal_name: 'legal_name',
   firm_address_line_1: 'address_line_1', firm_address_line_2: 'address_line_2', firm_city: 'city', firm_state: 'state',
@@ -77,9 +86,9 @@ const BRANCH_FIELDS = {
  * Pure: the quotation with the letterhead fields of the right firm and branch filled in.
  * firms: the active firms; branches: the active branches ({ id, firm_id, is_default, ... }).
  */
-export function withLetterhead(q, firms = [], branches = []) {
+export function withLetterhead(q, firms = [], branches = [], pickByNumber = firmForNumber) {
   if (!q) return q;
-  const bySeries = firmForNumber(q.number, firms);
+  const bySeries = pickByNumber(q.number, firms);
   const firm = bySeries || firms.find((f) => Number(f.id) === Number(q.firm_id)) || null;
   if (!firm) return q;
   const out = { ...q };
@@ -102,7 +111,7 @@ export function withLetterhead(q, firms = [], branches = []) {
 }
 
 /** Loads the firms and branches and applies withLetterhead. Never fails the quotation: on an error it is returned as is. */
-export async function applyLetterhead(q) {
+export async function applyLetterhead(q, pickByNumber = firmForNumber) {
   if (!q) return q;
   try {
     const firms = await db
@@ -118,7 +127,7 @@ export async function applyLetterhead(q) {
            FROM branch WHERE is_active = 1 OR id = ? ORDER BY is_default DESC, id`
       )
       .all(Number(q.branch_id) || 0);
-    return withLetterhead(q, firms, branches);
+    return withLetterhead(q, firms, branches, pickByNumber);
   } catch (err) {
     console.error('[quotation letterhead] could not read the firms:', err?.message);
     return q;

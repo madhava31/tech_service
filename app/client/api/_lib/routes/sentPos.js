@@ -5,6 +5,7 @@ import { sendRouteError } from '../http/errors.js';
 import { SentPoError } from '../sentPo/calc.js';
 import { sentPoReady, listSentPos, getSentPo, createSentPo, updateSentPo, deleteSentPo, nextSentPoNumber } from '../sentPo/service.js';
 import { streamSentPoPdf } from '../pdf/sentPoPdf.js';
+import { applyLetterhead, firmForPoNumber } from '../quotations/letterhead.js';
 
 const router = Router();
 const isId = (v) => /^\d{1,9}$/.test(String(v ?? '')) && Number(v) > 0;
@@ -87,7 +88,9 @@ router.get('/:id/pdf', async (req, res) => {
     const safe = String(po.number).replace(/[^A-Za-z0-9_-]+/g, '-');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="PO-${safe}.pdf"`);
-    streamSentPoPdf(res, { po, items: po.items, settings });
+    // The letterhead: the firm's branch address and GSTIN (Document Print Settings); a TSAPPO number is the AP firm's.
+    const printable = await applyLetterhead(po, firmForPoNumber);
+    streamSentPoPdf(res, { po: printable, items: po.items, settings });
   } catch (err) {
     fail(res, err, 'Unable to make the PDF. Please try again.');
   }

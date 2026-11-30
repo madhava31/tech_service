@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { firmSeries, firmForNumber, withLetterhead } = await import('../letterhead.js');
+const { firmSeries, firmForNumber, withLetterhead, firmForPoNumber } = await import('../letterhead.js');
 const { resolveCompanyDetails } = await import('../../pdf/quotationPdf.js');
 
 const HQ = { id: 1, firm_code: 'TECH-HQ', firm_name: 'Technicon Services', quotation_prefix: 'TSQOT', is_default: 1, gstin: null, address_line_1: null };
@@ -71,5 +71,33 @@ describe('the quotation PDF letterhead', () => {
   test('no firms set up: the quotation is unchanged', () => {
     const q = { number: 'TSQOT2627/1', firm_id: null };
     assert.deepEqual(withLetterhead(q, [], []), q);
+  });
+});
+
+describe('the Sent PO PDF letterhead', () => {
+  const ap = { ...AP, legal_name: 'Technicon Services', gstin: '37ACDPY0342G1ZM', state: 'Andhra Pradesh' };
+  const apBranch = [{ id: 20, firm_id: 2, branch_name: 'TECHNICON SERVICES_AP', address_line_1: 'YAMINI RESIDENCY FLAT NO 404 VISAKHAPATNAM', city: 'VISAKHAPATNAM', state: 'ANDHRA PRADESH', gstin: null, is_default: 0 }];
+  const printPo = (po) => resolveCompanyDetails(withLetterhead(po, [HQ, ap], apBranch, firmForPoNumber), settings);
+
+  test('a PO from the AP firm prints the AP branch address and the AP GSTIN', () => {
+    const c = printPo({ number: 'TSAPPO26271', firm_id: 2, firm_name: ap.firm_name, firm_legal_name: ap.legal_name, firm_gstin: ap.gstin });
+    assert.equal(c.name, 'Technicon Services');
+    assert.ok(c.address.join(' ').includes('VISAKHAPATNAM'), c.address.join(' | '));
+    assert.ok(c.address.some((l) => l.includes('37ACDPY0342G1ZM')));
+    assert.ok(!c.address.join(' ').includes('Peerzadiguda'));
+  });
+
+  test('a TSAPPO number saved with the main firm or no firm is still the AP firm', () => {
+    for (const firm_id of [1, null]) {
+      const c = printPo({ number: 'TSAPPO26272', firm_id });
+      assert.ok(c.address.join(' ').includes('VISAKHAPATNAM'));
+      assert.ok(c.address.some((l) => l.includes('37ACDPY0342G1ZM')));
+    }
+  });
+
+  test('a TSPO number without a firm keeps the Settings details', () => {
+    const c = printPo({ number: 'TSPO262746', firm_id: null });
+    assert.deepEqual(c.address, ['Peerzadiguda, Hyderabad, Telangana 500098', 'GSTIN: 36BBBBB1111B1Z1']);
+    assert.equal(firmForPoNumber('TSAPPOX1', [ap]), null, 'TSAPPO must be followed by a non-letter');
   });
 });
