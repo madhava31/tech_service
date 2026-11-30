@@ -9,6 +9,7 @@ import { SalesTeamEditor, type TeamMember } from '../components/SalesTeamEditor'
 import EditableCombo from '../components/EditableCombo';
 import { unitOptions } from '../lib/units';
 import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
+import { GST_RATE_CHOICES, isPerItemGst, lineGstFigures, lineRate, type GstMode } from '../lib/quotationGst';
 import StockAnalysisWidget from '../components/StockAnalysisWidget';
 
 // A stable key per line, so a line keeps its own state when the lines are re-ordered.
@@ -56,10 +57,11 @@ export default function QuotationNew() {
   const [branchId, setBranchId] = useState<number | ''>('');
 
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  // "One GST for all": one rate (taxPercent). A rate of 0 is "No GST": prices are before GST, no GST is added and the
+  // terms say "GST: 18% extra" (as before). "GST per product" (migration 023): each line has its own GST % (taxPercent is
+  // then the rate new lines start with, 18 by default); 0 on a line means no GST on that line.
+  const [gstMode, setGstMode] = useState<GstMode>('single');
   const [taxPercent, setTaxPercent] = useState(18);
-  // "No GST": prices are before GST and no GST is added (saved as GST rate 0); the terms then say "GST: 18% extra".
-  const [noGst, setNoGst] = useState(false);
-  const gstRate = noGst ? 0 : taxPercent;
   const [discountType, setDiscountType] = useState<'none' | 'percentage' | 'amount'>('none');
   const [discountValue, setDiscountValue] = useState<number | string>(0);
   const [notes, setNotes] = useState('');
@@ -87,6 +89,13 @@ export default function QuotationNew() {
   // "Add total amount": the items have no prices; one total covers them all (migration 005).
   const [lumpSum, setLumpSum] = useState(false);
   const [lumpSumAmount, setLumpSumAmount] = useState('');
+  // A total-amount quotation has no per-line prices, so it always has one GST rate.
+  const perItemGst = gstMode === 'per_item' && !lumpSum;
+  const noGst = !perItemGst && !(Number(taxPercent) > 0);
+  const gstRate = noGst ? 0 : Number(taxPercent) || 0;
+  const defaultLineRate = Number(taxPercent) > 0 ? Number(taxPercent) : 18;
+  // The rate the terms are worked out for: "GST per product" is never "No GST".
+  const termsRate = perItemGst ? defaultLineRate : gstRate;
 
   // Instrument quotation ("Quotation for instruments" button, migration 006): a title, bold main
   // items, and always one total amount for all the items.
@@ -192,11 +201,13 @@ export default function QuotationNew() {
           setFirmId(q.firm_id || '');
           setBranchId(q.branch_id || '');
           setDate(q.date);
-          if (Number(q.tax_percent) === 0) {
-            setNoGst(true);
-            setTaxPercent(18);
+          // A quotation whose lines have their own rate is "GST per product"; one saved with rate 0 is "No GST".
+          if (isPerItemGst(q.items, q.pricing_mode === 'lump_sum')) {
+            setGstMode('per_item');
+            setTaxPercent(Number(q.tax_percent) > 0 ? Number(q.tax_percent) : 18);
           } else {
-            setTaxPercent(q.tax_percent);
+            setGstMode('single');
+            setTaxPercent(Number(q.tax_percent) || 0);
           }
           const oType = (q.overall_discount_type || q.discount_type || 'none') as 'none' | 'percentage' | 'amount';
           setDiscountType(oType);
@@ -248,12 +259,12 @@ export default function QuotationNew() {
     let live = true;
     const timer = setTimeout(() => {
       api.quotations
-        .termsDefaults({ advance_percent: Number(advancePercent), payment_due_days: Number(dueDays === '' ? 30 : dueDays), tax_percent: gstRate })
+        .termsDefaults({ advance_percent: Number(advancePercent), payment_due_days: Number(dueDays === '' ? 30 : dueDays), tax_percent: termsRate })
         .then((r) => { if (live) setTerms(r.terms); })
         .catch(() => {});
     }, 250);
     return () => { live = false; clearTimeout(timer); };
-  }, [advancePercent, dueDays, termsCustom, gstRate]);
+  }, [advancePercent, dueDays, termsCustom, termsRate]);
 
   function fetchNextNumber(d: string, pref: string, fId?: number | '', bId?: number | '') {
     if (isManual) pref = MANUAL_ORDER_PREFIX;
@@ -466,16 +477,23 @@ export default function QuotationNew() {
     return same ? {} : { key_features: p.key_features || [], features_text: undefined };
   }
 
-  // GST or No GST. Edited terms get the "GST: 18% extra" line added (No GST) or taken out again (GST, if it was not changed).
-  function chooseGst(none: boolean) {
-    setNoGst(none);
-    if (none && !taxPercent) setTaxPercent(18);
-    if (!termsCustom) return;
-    setTerms((prev) => {
-      const isGstRow = (t: QuotationTerm) => t.label.trim().toLowerCase() === 'gst';
-      if (none) return prev.some(isGstRow) ? prev : [...prev, { label: 'GST', text: '18% extra' }];
-      return prev.filter((t) => !(isGstRow(t) && t.text.trim() === '18% extra'));
-    });
+  // "One GST for all" or "GST per product". Per product: every line gets the default rate (18%) unless it has its own;
+  // edited terms lose the "GST: 18% extra" line (it is only for a "No GST" quotation).
+  function chooseGstMode(mode: GstMode) {
+    setGstMode(mode);
+    if (mode === 'per_item') {
+      const start = Number(taxPercent) > 0 ? Number(taxPercent) : 18;
+      if (!(Number(taxPercent) > 0)) setTaxPercent(18);
+      setItems((prev) => prev.map((it) => (it.tax_percent === undefined || it.tax_percent === null ? { ...it, tax_percent: start } : it)));
+      if (termsCustom) {
+        setTerms((prev) => prev.filter((t) => !(t.label.trim().toLowerCase() === 'gst' && t.text.trim() === '18% extra')));
+      }
+    }
+  }
+
+  /** "Apply to all lines": every line takes the default GST %. */
+  function applyRateToAll() {
+    setItems((prev) => prev.map((it) => ({ ...it, tax_percent: defaultLineRate })));
   }
 
   function pickProductForItem(idx: number, partNo: string) {
@@ -662,7 +680,12 @@ export default function QuotationNew() {
   overallDiscountAmount = Math.min(overallDiscountAmount, subtotalAfterProductDiscounts);
 
   const netSubtotal = Math.max(0, subtotalAfterProductDiscounts - overallDiscountAmount);
-  const taxAmount = (netSubtotal * gstRate) / 100;
+  // GST: one rate on the net subtotal, or per product (each line's rate on its amount after its share of the overall discount).
+  const gst = lineGstFigures(
+    computedItems.map((it) => ({ after: it.after_product_discount_amount, tax_percent: it.tax_percent })),
+    { overallDiscount: overallDiscountAmount, defaultRate: perItemGst ? defaultLineRate : gstRate, perItem: perItemGst }
+  );
+  const taxAmount = lumpSum ? (netSubtotal * gstRate) / 100 : gst.tax;
   const exactTotal = netSubtotal + taxAmount;
   const total = Math.round(exactTotal);
   const roundOff = total - exactTotal;
@@ -741,7 +764,9 @@ export default function QuotationNew() {
         firm_id: firmId ? Number(firmId) : null,
         branch_id: branchId ? Number(branchId) : null,
         date,
-        tax_percent: gstRate,
+        // GST per product: the quotation keeps the default rate; each line sends its own below.
+        tax_percent: perItemGst ? defaultLineRate : gstRate,
+        gst_mode: perItemGst ? 'per_item' : 'single',
         overall_discount_type: discountType,
         overall_discount_value: numOverallDiscountVal,
         discount_type: discountType,
@@ -782,6 +807,7 @@ export default function QuotationNew() {
             key_features: featuresList(featuresText(it)),
             unit: (it.unit || products.find((pr) => pr.id === it.product_id)?.unit || 'Nos').trim(),
             is_main: isInstrument && it.is_main === true,
+            tax_percent: perItemGst ? lineRate(it.tax_percent, defaultLineRate) : null,
           };
         }),
       };
@@ -1020,19 +1046,28 @@ export default function QuotationNew() {
               </div>
               <div className="ts-fld">
                 <label htmlFor="q-gst">GST</label>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex rounded-full border border-line2 p-0.5" role="group" aria-label="GST or No GST">
-                    <button type="button" className={`ts-btn ts-xs ${!noGst ? 'ts-dark' : 'ts-ghost'}`} aria-pressed={!noGst} onClick={() => chooseGst(false)}>GST</button>
-                    <button type="button" className={`ts-btn ts-xs ${noGst ? 'ts-dark' : 'ts-ghost'}`} aria-pressed={noGst} onClick={() => chooseGst(true)}>No GST</button>
-                  </span>
-                  {!noGst && (
-                    <div className="ts-suffix" style={{ maxWidth: 110 }}>
-                      <input id="q-gst" type="number" className="ts-fi ts-r" value={!taxPercent || taxPercent === 0 ? '' : taxPercent} onFocus={(e) => e.target.select()} onChange={(e) => setTaxPercent(e.target.value === '' ? 0 : Number(e.target.value))} placeholder="18" aria-label="GST rate" />
-                      <span>%</span>
-                    </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!lumpSum && (
+                    <span className="inline-flex rounded-full border border-line2 p-0.5" role="group" aria-label="One GST for all or GST per product">
+                      <button type="button" className={`ts-btn ts-xs ${!perItemGst ? 'ts-dark' : 'ts-ghost'}`} aria-pressed={!perItemGst} onClick={() => chooseGstMode('single')}>One GST for all</button>
+                      <button type="button" className={`ts-btn ts-xs ${perItemGst ? 'ts-dark' : 'ts-ghost'}`} aria-pressed={perItemGst} onClick={() => chooseGstMode('per_item')}>GST per product</button>
+                    </span>
+                  )}
+                  <div className="ts-suffix" style={{ maxWidth: 110 }}>
+                    <input id="q-gst" type="number" min="0" max="100" className="ts-fi ts-r" value={!taxPercent || taxPercent === 0 ? '' : taxPercent} onFocus={(e) => e.target.select()} onChange={(e) => setTaxPercent(e.target.value === '' ? 0 : Number(e.target.value))} placeholder={perItemGst ? '18' : '0'} aria-label={perItemGst ? 'GST % for new lines' : 'GST rate'} />
+                    <span>%</span>
+                  </div>
+                  {perItemGst && (
+                    <button type="button" className="ts-btn ts-ghost ts-xs" onClick={applyRateToAll} title="Set every line to this GST %">Apply to all lines</button>
                   )}
                 </div>
-                <small className="ts-hint">{noGst ? 'Prices are before GST; the terms say "GST: 18% extra".' : 'GST is added to the prices.'}</small>
+                <small className="ts-hint">
+                  {perItemGst
+                    ? `Each product has its own GST %, worked out after its discount. New lines start at ${defaultLineRate}%; 0 means no GST on that line.`
+                    : noGst
+                      ? 'No GST (0%): prices are before GST; the terms say "GST: 18% extra".'
+                      : 'One GST % for every product, added after the discounts.'}
+                </small>
               </div>
             </div>
             {/* Quotation number: its own row, so the series picker and the number each get room */}
@@ -1342,7 +1377,7 @@ export default function QuotationNew() {
                         <input type="text" className="ts-fi" placeholder="HSN" value={it.hsn_sac || ''} onChange={(e) => updateItem(idx, { hsn_sac: e.target.value })} inputMode="numeric" />
                       </div>
                     </div>
-                    <div className="ts-fgrid ts-ql-b">
+                    <div className={`ts-fgrid ts-ql-b${perItemGst && !lumpSum ? ' ts-ql-gst' : ''}`}>
                       <div className="ts-fld">
                         <label>Quantity</label>
                         <input type="number" min="1" className="ts-fi ts-r" value={!it.qty || it.qty === 0 ? '' : it.qty} onFocus={(e) => e.target.select()} onChange={(e) => updateItem(idx, { qty: e.target.value === '' ? 0 : Number(e.target.value) })} placeholder="1" />
@@ -1375,13 +1410,42 @@ export default function QuotationNew() {
                         <label>Disc value{it.discount_type === 'percentage' ? ' (%)' : it.discount_type === 'amount' ? ' (₹)' : ''}</label>
                         <input type="number" min="0" step="0.01" className="ts-fi ts-r" disabled={noDisc} value={!it.discount_value || it.discount_value === 0 ? '' : it.discount_value} onFocus={(e) => e.target.select()} onChange={(e) => updateItem(idx, { discount_value: e.target.value === '' ? 0 : Number(e.target.value) })} placeholder="0" />
                       </div>
-                      <div className="ts-fld ts-ltotw">
-                        <span className="ts-lbl" style={{ fontSize: 11.5, letterSpacing: '.07em', textTransform: 'uppercase', color: 'rgb(var(--muted))', fontWeight: 500 }}>{noGst ? 'Total price' : 'Taxable amount'}</span>
-                        <div className="ts-ltot">{money2(it.after_product_discount_amount)}</div>
-                        {it.product_discount_amount > 0 && <small className="ts-lalloc">Saves {money2(it.product_discount_amount)}</small>}
-                        {!noGst && <small className="ts-lalloc">GST ({gstRate}%): {money2((it.after_product_discount_amount * gstRate) / 100)}</small>}
-                        {!noGst && <small className="ts-lalloc">Amount: <b>{money2(it.after_product_discount_amount + (it.after_product_discount_amount * gstRate) / 100)}</b></small>}
-                      </div>
+                      {perItemGst && (
+                        <div className="ts-fld">
+                          <label>GST %</label>
+                          <div className="ts-suffix">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="any"
+                              list="q-gst-rates"
+                              className="ts-fi ts-r"
+                              value={it.tax_percent === undefined || it.tax_percent === null ? defaultLineRate : it.tax_percent}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) => updateItem(idx, { tax_percent: e.target.value === '' ? 0 : Math.min(100, Math.max(0, Number(e.target.value))) })}
+                              aria-label={`GST % of line item ${idx + 1}`}
+                            />
+                            <span>%</span>
+                          </div>
+                        </div>
+                      )}
+                      {(() => {
+                        // GST on this line: its own rate (per product) or the one rate, on its amount after the product discount.
+                        const rate = perItemGst ? lineRate(it.tax_percent, defaultLineRate) : gstRate;
+                        const lineGst = (it.after_product_discount_amount * rate) / 100;
+                        const showGst = perItemGst ? rate > 0 : !noGst;
+                        return (
+                          <div className="ts-fld ts-ltotw">
+                            <span className="ts-lbl" style={{ fontSize: 11.5, letterSpacing: '.07em', textTransform: 'uppercase', color: 'rgb(var(--muted))', fontWeight: 500 }}>{noGst ? 'Total price' : 'Taxable amount'}</span>
+                            <div className="ts-ltot">{money2(it.after_product_discount_amount)}</div>
+                            {it.product_discount_amount > 0 && <small className="ts-lalloc">Saves {money2(it.product_discount_amount)}</small>}
+                            {showGst && <small className="ts-lalloc">GST ({rate}%): {money2(lineGst)}</small>}
+                            {perItemGst && rate === 0 && <small className="ts-lalloc">No GST on this line</small>}
+                            {!noGst && <small className="ts-lalloc">Amount: <b>{money2(it.after_product_discount_amount + lineGst)}</b></small>}
+                          </div>
+                        );
+                      })()}
                       </>)}
                     </div>
                     <div className="ts-fld" style={{ marginTop: 14 }}>
@@ -1530,6 +1594,11 @@ export default function QuotationNew() {
           </section>
         </div>
 
+        {/* The usual GST rates offered in each line's GST % box (any rate from 0 to 100 can be typed) */}
+        <datalist id="q-gst-rates">
+          {GST_RATE_CHOICES.map((r) => <option key={r} value={r} />)}
+        </datalist>
+
         {/* Summary */}
         <aside className="ts-qside">
           <div className="ts-card ts-white ts-qsum" style={{ ['--i' as string]: 1 }}>
@@ -1540,7 +1609,16 @@ export default function QuotationNew() {
               {!lumpSum && <div><dt>Product discounts</dt><dd>− {money2(productDiscountTotal)}</dd></div>}
               <div><dt>Overall discount</dt><dd>− {money2(overallDiscountAmount)}</dd></div>
               <div className="ts-sep"><dt>{noGst ? 'Subtotal' : 'Net taxable subtotal'}</dt><dd>{money2(netSubtotal)}</dd></div>
-              {noGst ? <div><dt>GST</dt><dd>18% extra</dd></div> : <div><dt>GST ({gstRate}%)</dt><dd>{money2(taxAmount)}</dd></div>}
+              {noGst ? (
+                <div><dt>GST</dt><dd>18% extra</dd></div>
+              ) : perItemGst ? (
+                // GST per product: one row per rate (lines at 0% add no row).
+                gst.byRate.filter((g) => g.tax > 0.004).map((g) => (
+                  <div key={g.rate}><dt>GST {g.rate}% <small className="text-subtle">on {money2(g.taxable)}</small></dt><dd>{money2(g.tax)}</dd></div>
+                ))
+              ) : (
+                <div><dt>GST ({gstRate}%)</dt><dd>{money2(taxAmount)}</dd></div>
+              )}
               {Math.abs(roundOff) > 0.001 && <div><dt>Round off</dt><dd>₹{roundOff.toFixed(2)}</dd></div>}
             </dl>
             <div className="ts-grand"><span>{noGst ? 'Total price' : 'Grand total'}</span><b className="num"><CountUp value={total} format={money2} duration={500} /></b></div>
