@@ -14,6 +14,7 @@
 // Closing = Opening + every change in the period, so it always matches the stock at the end of the period.
 // Dates are India time: created_at is stored in UTC.
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 
 /** Same value as the stock ledger filter: products with no company (make) set. */
@@ -361,6 +362,7 @@ export async function buildMovementReportExcel(query = {}) {
   ]);
   for (const mv of moves) ws.addRow({ ...mv, ref: [mv.reference_type, mv.reference_id].filter(Boolean).join(' #') });
 
+  dayFirstDates(wb); // dates as DD-MM-YYYY
   const buffer = await wb.xlsx.writeBuffer();
   const tag = period.view === 'month' ? period.month : period.label.replace(/\s+/g, '_');
   return { buffer, filename: `TECHNICON_Stock_In_Out_${tag}.xlsx` };

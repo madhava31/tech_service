@@ -2,6 +2,7 @@
 // serial numbers that ship, and a removed invoice puts them back. The Excel list shows each unit: HSN/SAC, part number, description,
 // serial number, inward date, outward date and whether it is in hand.
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { missingColumns } from '../db/schemaGuard.js';
 import { todayIST } from './movementReport.js';
@@ -221,6 +222,7 @@ export async function buildSerialsExcel(query = {}) {
   ws.getColumn('part').numFmt = '@';
   ws.getColumn('serial').numFmt = '@';
   ws.views = [{ state: 'frozen', ySplit: 1 }];
+  dayFirstDates(wb); // dates as DD-MM-YYYY
   const buffer = await wb.xlsx.writeBuffer();
   const label = String(query.make || '').trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'all';
   return { buffer, filename: `serial-numbers-${label}-${todayIST()}.xlsx`, count: rows.length };

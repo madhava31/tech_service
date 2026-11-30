@@ -3,6 +3,7 @@
 // reservations are raw snake_case rows plus joined names; stock items and operations payloads
 // are camelCase.
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { getUserTable } from '../db/inventorySchema.js';
 import { utcStartOf } from './movementReport.js';
@@ -319,6 +320,7 @@ export async function buildStockWorkbook({ warehouseId = null, status = null, q 
   sheet.views = [{ state: 'frozen', ySplit: 4 }];
   sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: sheet.columns.length } };
 
+  dayFirstDates(workbook); // dates as DD-MM-YYYY
   return { buffer: await workbook.xlsx.writeBuffer(), count: items.length };
 }
 

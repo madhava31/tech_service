@@ -6,6 +6,7 @@
 //   invoice number (for stock that left on an invoice), the receipt and its supplier reference (for stock that came in).
 // Rows are green while the part is in stock and orange when it is out of stock, like their own sheet.
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { getUserTable } from '../db/inventorySchema.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
@@ -226,6 +227,7 @@ export async function buildStockStatementExcel(query = {}, { warehouseName = nul
   const first = periodBounds({ view: 'month', month: months[0] });
   const last = periodBounds({ view: 'month', month: months[months.length - 1] });
   addMovementsSheet(wb, await loadStatementMovements(utcStartOf(first.start), utcStartOf(last.endExclusive), f));
+  dayFirstDates(wb); // dates as DD-MM-YYYY
   const buffer = await wb.xlsx.writeBuffer();
   const tag = months.length === 1 ? monthLabel(months[0]) : `${monthLabel(months[0])}_to_${monthLabel(months[months.length - 1])}`;
   return { buffer, filename: `TECHNICON_Stock_Statement_${tag}.xlsx` };
