@@ -1,0 +1,64 @@
+// Which firm's address a quotation PDF prints. Run with:  npm --prefix app/client run test:po
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
+const { firmSeries, firmForNumber, withLetterhead } = await import('../letterhead.js');
+const { resolveCompanyDetails } = await import('../../pdf/quotationPdf.js');
+
+const HQ = { id: 1, firm_code: 'TECH-HQ', firm_name: 'Technicon Services', quotation_prefix: 'TSQOT', is_default: 1, gstin: null, address_line_1: null };
+const AP = { id: 2, firm_code: 'TECH - AP', firm_name: 'Technicon Services_AP', quotation_prefix: null, is_default: 0, gstin: null, address_line_1: null };
+const firms = [HQ, AP];
+const branches = [
+  { id: 10, firm_id: 1, branch_name: 'Hyderabad', address_line_1: null, gstin: null, is_default: 1 },
+  { id: 20, firm_id: 2, branch_name: 'Vijayawada', address_line_1: 'D.No 40-1-52, MG Road\nVijayawada, Andhra Pradesh 520010', gstin: '37AAAAA0000A1Z5', phone: '0866 000000', is_default: 1 },
+];
+const settings = { company_name: 'TECHNICON SERVICES', address: 'Peerzadiguda, Hyderabad, Telangana 500098', gstin: '36BBBBB1111B1Z1' };
+const print = (q) => resolveCompanyDetails(withLetterhead(q, firms, branches), settings);
+
+describe('the series decides the firm', () => {
+  test('the AP firm has no prefix of its own, so it is TSAPQOT (AP in its code); the main firm is TSQOT', () => {
+    assert.equal(firmSeries(AP), 'TSAPQOT');
+    assert.equal(firmSeries(HQ), 'TSQOT');
+    assert.equal(firmSeries({ firm_code: 'X', quotation_prefix: 'QTN' }), null, 'the plain default QTN is not a series');
+  });
+
+  test('TSAPQOT2627/3 is the AP firm, TSQOT2627/12 the main one, an unknown series none', () => {
+    assert.equal(firmForNumber('TSAPQOT2627/3', firms).id, 2);
+    assert.equal(firmForNumber('tsqot2627/12', firms).id, 1);
+    assert.equal(firmForNumber('TSMO2627/1', firms), null);
+  });
+});
+
+describe('the quotation PDF letterhead', () => {
+  test('AP series and AP firm, no branch saved: the AP address and GSTIN from the AP branch print', () => {
+    const c = print({ number: 'TSAPQOT2627/3', firm_id: 2, branch_id: null, firm_name: AP.firm_name });
+    assert.equal(c.name, 'Technicon Services_AP');
+    assert.ok(c.address.join('\n').includes('Vijayawada'), c.address.join(' | '));
+    assert.ok(c.address.some((l) => l.includes('37AAAAA0000A1Z5')));
+    assert.ok(!c.address.join(' ').includes('Peerzadiguda'), 'not the head office address');
+  });
+
+  test('an older AP quotation saved with the main firm (or none) still prints the AP address', () => {
+    for (const firm_id of [1, null]) {
+      const c = print({ number: 'TSAPQOT2627/1', firm_id, branch_id: firm_id ? 10 : null, firm_name: firm_id ? HQ.firm_name : null, branch_name: firm_id ? 'Hyderabad' : null });
+      assert.equal(c.name, 'Technicon Services_AP');
+      assert.ok(c.address.join('\n').includes('Vijayawada'));
+    }
+  });
+
+  test('a main-firm quotation whose branch has no address keeps the Settings address', () => {
+    const c = print({ number: 'TSQOT2627/12', firm_id: 1, branch_id: null, firm_name: HQ.firm_name });
+    assert.deepEqual(c.address, ['Peerzadiguda, Hyderabad, Telangana 500098', 'GSTIN: 36BBBBB1111B1Z1']);
+  });
+
+  test('a saved branch of the right firm is kept as it is', () => {
+    const q = { number: 'TSAPQOT2627/4', firm_id: 2, branch_id: 20, branch_address_line_1: 'Typed earlier', firm_name: AP.firm_name };
+    assert.deepEqual(withLetterhead(q, firms, branches), q);
+  });
+
+  test('no firms set up: the quotation is unchanged', () => {
+    const q = { number: 'TSQOT2627/1', firm_id: null };
+    assert.deepEqual(withLetterhead(q, [], []), q);
+  });
+});
