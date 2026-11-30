@@ -3,7 +3,7 @@ import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, DeliveryChallanListRow, PerformaInvoice, PurchaseOrder, Quotation, QuotationFollowUp, QuotationPoList, QuotationRevisionList, QuotationInvoiceList } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName } from '../lib/savePdf';
-import { DownloadIcon, FileTextIcon, MailIcon, PencilIcon, Trash2 } from 'lucide-react';
+import { CopyIcon, DownloadIcon, FileTextIcon, MailIcon, PencilIcon, Trash2 } from 'lucide-react';
 import { SendEmailModal } from '../components/SendEmailModal';
 import { POReceivedModal } from '../components/POReceivedModal';
 import { InvoiceModal } from '../components/InvoiceModal';
@@ -303,6 +303,12 @@ export default function QuotationDetail() {
         <div className="flex items-center gap-2 flex-wrap">
           {!manual && ['draft', 'sent', 'negotiation', 'rejected'].includes(quotation.status) && (
             <Link to={`/quotations/${quotationId}/edit`} className="ts-btn ts-ghost"><PencilIcon /> Edit quotation</Link>
+          )}
+          {/* Duplicate: a new quotation filled in from this one; saving it does not change this quotation. */}
+          {!manual && (
+            <Link to={`/quotations/new?copy=${quotationId}${quotation.quotation_type === 'instrument' ? '&type=instrument' : ''}`} className="ts-btn ts-ghost" title="Make a new quotation from this one, change it and save it as new">
+              <CopyIcon /> Duplicate
+            </Link>
           )}
           {!manual && <a className="ts-btn ts-dark" href={api.quotations.pdfUrl(quotationId)} target="_blank" rel="noreferrer"><FileTextIcon /> View PDF</a>}
           {!manual && (<DownloadPdfButton url={api.quotations.downloadPdfUrl(quotationId)} fileName={pdfFileName(quotation?.number, `quotation-${quotationId}`)} kind="quotation" className="ts-btn ts-ghost"><DownloadIcon /> Download PDF</DownloadPdfButton>)}

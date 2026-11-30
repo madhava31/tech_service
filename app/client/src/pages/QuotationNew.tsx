@@ -42,6 +42,10 @@ export default function QuotationNew() {
   const { id } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const isEdit = Boolean(id);
+  // "Duplicate" (?copy=<id>): a new quotation filled in from an existing one. Saving creates a new quotation with its own
+  // number; the original is not changed.
+  const copyFromId = !isEdit && Number(searchParams.get('copy')) > 0 ? Number(searchParams.get('copy')) : null;
+  const [copiedFrom, setCopiedFrom] = useState('');
   const quotationId = Number(id);
 
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -84,7 +88,7 @@ export default function QuotationNew() {
   const [successToast, setSuccessToast] = useState('');
   const [savingItemIdx, setSavingItemIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(isEdit);
+  const [loading, setLoading] = useState(isEdit || !!copyFromId);
 
   // "Add total amount": the items have no prices; one total covers them all (migration 005).
   const [lumpSum, setLumpSum] = useState(false);
@@ -166,7 +170,7 @@ export default function QuotationNew() {
 
     api.firms.list().then((fList) => {
       setFirms(fList);
-      if (fList.length > 0 && !isEdit) {
+      if (fList.length > 0 && !isEdit && !copyFromId) {
         const defFirm = fList.find((f) => f.is_default === 1) || fList[0];
         setFirmId(defFirm.id);
         if (isManual) {
@@ -187,20 +191,22 @@ export default function QuotationNew() {
       }
     });
 
-    if (!isEdit && !quotationNumber) {
+    if (!isEdit && !copyFromId && !quotationNumber) {
       fetchNextNumber(date, isManual ? MANUAL_ORDER_PREFIX : prefix);
     }
 
-    if (isEdit && quotationId) {
+    const sourceId = isEdit ? quotationId : copyFromId;
+    if (sourceId) {
       api.quotations
-        .get(quotationId)
+        .get(sourceId)
         .then((q) => {
           setCompanyId(q.company_id);
           setSalesEngineerId(q.sales_engineer_id || '');
           setCoSales((q.sales_team || []).filter((m) => !m.is_primary).map((m) => ({ id: m.sales_engineer_id, share: String(m.share_percent) })));
           setFirmId(q.firm_id || '');
           setBranchId(q.branch_id || '');
-          setDate(q.date);
+          // A copy is dated today and gets the next number of the same series (TSQOT / TSAPQOT ...).
+          if (!copyFromId) setDate(q.date);
           // A quotation whose lines have their own rate is "GST per product"; one saved with rate 0 is "No GST".
           if (isPerItemGst(q.items, q.pricing_mode === 'lump_sum')) {
             setGstMode('per_item');
@@ -216,9 +222,16 @@ export default function QuotationNew() {
           if (Array.isArray(q.terms)) {
             setTerms(q.terms);
             setTermsCustom(true);
-            setHadStoredTerms(true);
+            if (!copyFromId) setHadStoredTerms(true);
           }
-          setQuotationNumber(q.number || '');
+          if (copyFromId) {
+            setCopiedFrom(q.number || '');
+            const series = String(q.number || '').match(/^[A-Za-z]+/)?.[0]?.toUpperCase() || 'TSQOT';
+            setPrefix(series);
+            fetchNextNumber(new Date().toISOString().slice(0, 10), series, q.firm_id || '', q.branch_id || '');
+          } else {
+            setQuotationNumber(q.number || '');
+          }
           if (q.quotation_type === 'instrument') {
             setIsInstrument(true);
             setInstrumentTitle(q.instrument_title || '');
@@ -233,8 +246,9 @@ export default function QuotationNew() {
           if (q.payment_due_days !== undefined && q.payment_due_days !== null) setDueDays(String(q.payment_due_days));
           if (q.items && q.items.length > 0) {
             setItems(
-              q.items.map((it) => withKey({
+              q.items.map(({ id: _lineId, ...it }) => withKey({
                 ...it,
+                ...(copyFromId ? {} : { id: _lineId }),
                 actual_unit_price: it.actual_unit_price !== undefined ? it.actual_unit_price : it.price,
                 discount_type: it.discount_type || 'none',
                 discount_value: it.discount_value || 0,
@@ -864,10 +878,13 @@ export default function QuotationNew() {
                 ? `Edit ${isInstrument ? 'instrument ' : ''}quotation`
                 : isManual
                 ? 'New manual order'
+                : copiedFrom
+                ? `Copy of ${copiedFrom}`
                 : isInstrument
                 ? 'New instrument quotation'
                 : 'New quotation'}
             </h1>
+            {copiedFrom && <span className="ts-muted" style={{ fontSize: 13 }}>Saving creates a new quotation. {copiedFrom} stays as it is.</span>}
             {!isEdit && !isManual ? (
               <div
                 style={{
