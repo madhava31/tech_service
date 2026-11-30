@@ -862,6 +862,8 @@ export interface SentPoLine {
   amount?: number;
 }
 export interface SentPoInput {
+  /** The firm the PO is issued by (migration 022): its letterhead prints on the PDF. */
+  firm_id?: number | null;
   company_id?: number | null;
   supplier_name?: string | null;
   prefix: string;
@@ -891,6 +893,8 @@ export interface SentPo extends Omit<SentPoInput, 'items'> {
   round_off: number;
   items: SentPoLine[];
   created_by_username?: string | null;
+  firm_name?: string | null;
+  firm_state?: string | null;
 }
 export interface SentPoListRow {
   id: number;
@@ -904,6 +908,8 @@ export interface SentPoListRow {
   advance_amount: number;
   balance: number;
   lines: number;
+  firm_id?: number | null;
+  firm_name?: string | null;
 }
 
 export interface PerformaInvoice {
@@ -1570,10 +1576,15 @@ export const api = {
       return request<SentPoListRow[]>(`/sent-pos${str ? `?${str}` : ''}`);
     },
     get: (id: number) => request<SentPo>(`/sent-pos/${id}`),
-    nextNumber: (prefix?: string) =>
-      request<{ prefix: string; seq: number; last_prefix: string | null; last_terms_title: string | null; last_terms_text: string | null }>(
-        `/sent-pos/next-number${prefix !== undefined ? `?prefix=${encodeURIComponent(prefix)}` : ''}`
-      ),
+    nextNumber: (prefix?: string, firmId?: number) => {
+      const qs = new URLSearchParams();
+      if (prefix !== undefined) qs.set('prefix', prefix);
+      if (firmId) qs.set('firmId', String(firmId));
+      const str = qs.toString();
+      return request<{ prefix: string; seq: number; last_prefix: string | null; last_terms_title: string | null; last_terms_text: string | null }>(
+        `/sent-pos/next-number${str ? `?${str}` : ''}`
+      );
+    },
     create: (data: SentPoInput) => request<SentPo>('/sent-pos', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: SentPoInput) => request<SentPo>(`/sent-pos/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     remove: (id: number) => request<{ ok: boolean }>(`/sent-pos/${id}`, { method: 'DELETE' }),

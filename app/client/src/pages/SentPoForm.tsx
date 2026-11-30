@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
-import { api, type Company, type Product, type SentPoInput, type SentPoTaxType } from '../api';
+import { api, type Company, type Firm, type Product, type SentPoInput, type SentPoTaxType } from '../api';
 import SearchableSelect from '../components/SearchableSelect';
 import EditableCombo from '../components/EditableCombo';
 import { unitOptions } from '../lib/units';
@@ -43,7 +43,11 @@ export default function SentPoForm() {
   const [error, setError] = useState('');
   const [companies, setCompanies] = useState<Company[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [ourState, setOurState] = useState('');
+  const [settingsState, setSettingsState] = useState('');
+  // The firm the PO is from: its letterhead prints on the PDF, and its state decides GST (same state) or IGST.
+  const [firms, setFirms] = useState<Firm[]>([]);
+  const [firmId, setFirmId] = useState<number | ''>('');
+  const ourState = (firmId !== '' && firms.find((f) => f.id === firmId)?.state) || settingsState;
 
   const [companyId, setCompanyId] = useState<number | ''>('');
   const [newSupplier, setNewSupplier] = useState('');
@@ -77,17 +81,21 @@ export default function SentPoForm() {
       api.companies.list().catch(() => [] as Company[]),
       api.products.list().catch(() => [] as Product[]),
       api.settings.get({ lite: true }).catch(() => null),
+      api.firms.list().catch(() => [] as Firm[]),
     ]);
     base
-      .then(async ([cs, ps, st]) => {
+      .then(async ([cs, ps, st, fs]) => {
         if (!live) return;
         setCompanies(cs);
         setProducts(ps);
-        const mine = st?.state || '';
-        setOurState(mine);
+        setFirms(fs);
+        const firmState = (id: number | '') => (id !== '' && fs.find((f) => f.id === id)?.state) || '';
+        let mine = st?.state || '';
+        setSettingsState(mine);
         if (editId) {
           const po = await api.sentPos.get(editId);
           if (!live) return;
+          setFirmId(po.firm_id ?? '');
           setCompanyId(po.company_id ?? '');
           setNewSupplier(po.company_id ? '' : po.supplier_name);
           setPrefix(po.prefix || '');
@@ -120,7 +128,12 @@ export default function SentPoForm() {
             tax_percent: Number(it.tax_percent),
           })));
         } else {
-          const next = await api.sentPos.nextNumber();
+          // A new PO starts with the default firm, and that firm's last prefix and terms.
+          const active = fs.filter((f) => Number(f.is_active) === 1);
+          const firm = active.find((f) => Number(f.is_default) === 1) || active[0];
+          if (firm) setFirmId(firm.id);
+          mine = firmState(firm ? firm.id : '') || mine;
+          const next = await api.sentPos.nextNumber(undefined, firm?.id);
           if (!live) return;
           setPrefix(next.prefix || '');
           setSeq(String(next.seq));
@@ -145,10 +158,22 @@ export default function SentPoForm() {
   }, [prefix, editId]);
 
   // The state of supply decides GST (same state) or IGST for lines still on the default 18%.
-  function chooseState(v: string) {
+  function chooseState(v: string, home = ourState) {
     setStateOfSupply(v);
-    const t = defaultTax(v, ourState);
+    const t = defaultTax(v, home);
     setLines((prev) => prev.map((l) => ((l.tax_type === 'GST' || l.tax_type === 'IGST') && l.tax_percent === 18 ? { ...l, ...t } : l)));
+  }
+
+  // Another firm: GST follows its state, and a new PO takes the prefix and next number of that firm's series.
+  function chooseFirm(v: number | '') {
+    setFirmId(v);
+    const home = (v !== '' && firms.find((f) => f.id === v)?.state) || settingsState;
+    chooseState(stateOfSupply, home);
+    if (editId || prefixTouched.current) return;
+    api.sentPos
+      .nextNumber(undefined, v === '' ? undefined : v)
+      .then((n) => { setPrefix(n.prefix || ''); setSeq(String(n.seq)); })
+      .catch(() => {});
   }
 
   const patch = (key: number, p: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
@@ -181,6 +206,7 @@ export default function SentPoForm() {
     if (dueDate && dueDate < orderDate) return setError('The due date cannot be before the order date.');
     if (advanceOn && Number(advance) > figures.total) return setError('The advance cannot be more than the total.');
     const body: SentPoInput = {
+      firm_id: firmId === '' ? null : firmId,
       company_id: companyId || null,
       supplier_name: companyId ? companies.find((c) => c.id === companyId)?.name || null : newSupplier.trim(),
       prefix: prefix.trim(),
@@ -240,6 +266,20 @@ export default function SentPoForm() {
       {/* Header, like the quotation form: party and state of supply on the first row, number and dates on the second */}
       <section className="ts-card ts-white">
         <div className="ts-ch">Order details</div>
+        {firms.length > 0 && (
+          <div className="ts-fgrid ts-g3">
+            <div className="ts-fld">
+              <label htmlFor="spo-firm">Firm</label>
+              <select id="spo-firm" className="ts-fi" value={firmId} onChange={(e) => chooseFirm(e.target.value ? Number(e.target.value) : '')}>
+                <option value="">Company details from Settings</option>
+                {firms
+                  .filter((f) => Number(f.is_active) === 1 || f.id === firmId)
+                  .map((f) => <option key={f.id} value={f.id}>{f.name}{f.state ? ` (${f.state})` : ''}</option>)}
+              </select>
+              <small className="ts-hint">The PO is issued by this firm: its name, address and GSTIN print on the PDF.</small>
+            </div>
+          </div>
+        )}
         <div className="ts-fgrid ts-g3">
           <div className="ts-fld ts-span2">
             <label>Party (supplier) *</label>
