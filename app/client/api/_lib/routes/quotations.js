@@ -4,6 +4,7 @@ import { nextNumber } from '../db/numbering.js';
 import { streamQuotationPdfV2 } from '../pdf/quotationPdf.js';
 import { applyLetterhead } from '../quotations/letterhead.js';
 import { quotationUnitReady, cleanUnit, quotationItemsWithUnit } from '../quotations/quotationUnit.js';
+import { lineGstFigures, lineGstReady, isPerItemRequest } from '../quotations/lineGst.js';
 import { requireQuotationModule, buildQuotation, nextQuotationNumber, headerValues, insertItems, cleanFeatures } from '../quotations/module.js';
 import apiCache from '../cache/apiCache.js';
 import { sendRouteError } from '../http/errors.js';
@@ -80,7 +81,11 @@ function getItemPrice(it) {
   return null;
 }
 
-function computeTotals(items, taxPercent, discountType = 'percentage', discountValue = 0) {
+/**
+ * The quotation's figures. opts.perItem ("GST per product", migration 023): each line's own GST % (it.tax_percent, the
+ * quotation rate when missing) on its amount after its discount and its share of the overall discount.
+ */
+export function computeTotals(items, taxPercent, discountType = 'percentage', discountValue = 0, opts = {}) {
   let grossSubtotal = 0;
   let productDiscountTotal = 0;
 
@@ -136,7 +141,21 @@ function computeTotals(items, taxPercent, discountType = 'percentage', discountV
 
   const discountPercent = dType === 'percentage' ? numVal : (subtotalAfterProductDiscounts > 0 ? (overallDiscountAmount / subtotalAfterProductDiscounts) * 100 : 0);
   const taxableAmount = Math.max(0, subtotalAfterProductDiscounts - overallDiscountAmount);
-  const taxAmount = taxableAmount * (Number(taxPercent) / 100);
+  let taxAmount = taxableAmount * (Number(taxPercent) / 100);
+  if (opts.perItem) {
+    const gst = lineGstFigures(
+      processedItems.map((it) => ({ after: it.after_product_discount_amount, tax_percent: it.tax_percent })),
+      { overallDiscount: overallDiscountAmount, defaultRate: taxPercent, perItem: true }
+    );
+    taxAmount = gst.tax;
+    gst.lines.forEach((l, i) => {
+      processedItems[i].overall_discount_allocated = l.allocated;
+      processedItems[i].tax_percent = l.rate;
+      processedItems[i].tax_amount = l.tax;
+    });
+  } else {
+    for (const it of processedItems) it.tax_percent = null; // the line uses the quotation's one rate
+  }
   const exactTotal = taxableAmount + taxAmount;
   const roundedTotal = Math.round(exactTotal);
   const roundOff = roundedTotal - exactTotal;
@@ -273,7 +292,7 @@ router.post('/calculate-pricing', (req, res) => {
     const dType = overall_discount_type ?? overallDiscountType ?? discount_type ?? discountType ?? 'percentage';
     const dVal = overall_discount_value ?? overallDiscountValue ?? discount_value ?? discountValue ?? 0;
 
-    const result = computeTotals(items || [], taxPct, dType, dVal);
+    const result = computeTotals(items || [], taxPct, dType, dVal, { perItem: isPerItemRequest(req.body) });
     res.json(result);
   } catch (err) {
     sendRouteError(res, err, 400, 'Failed to calculate pricing');
@@ -665,10 +684,13 @@ router.post('/', moduleGuard, async (req, res) => {
     const company = await db.prepare(`SELECT id FROM company WHERE id = ?`).get(finalCompanyId);
     if (!company) return res.status(404).json({ error: 'Company not found' });
 
-    const taxPercent = tax_percent ?? 18;
+    // "GST per product" (migration 023): each line's own rate; the quotation keeps the default rate (never 0, which means "No GST").
+    const withLineGst = await lineGstReady();
+    const perItem = withLineGst && isPerItemRequest(req.body, { lumpSum: !!lumpSum });
+    const taxPercent = perItem ? Number(tax_percent) || 18 : tax_percent ?? 18;
     const oType = overall_discount_type !== undefined ? overall_discount_type : (discount_type || 'none');
     const oVal = overall_discount_value !== undefined ? overall_discount_value : (discount_value || 0);
-    const calcResult = computeTotals(items, taxPercent, oType, oVal);
+    const calcResult = computeTotals(items, taxPercent, oType, oVal, { perItem });
     const { processedItems, grossSubtotal, productDiscountTotal, subtotalAfterProductDiscounts, subtotal, discountType, discountValue, discountPercent, discountAmount, taxableAmount, taxAmount, roundOff, total } = calcResult;
 
     const quotationId = await db.transaction(async () => {
@@ -749,14 +771,14 @@ router.post('/', moduleGuard, async (req, res) => {
       if (Array.isArray(req.body.co_sales_engineer_ids) && req.body.co_sales_engineer_ids.length) {
         await setTeamFromIds(qId, sales_engineer_id, req.body.co_sales_engineer_ids);
       }
-      // The line's unit (migration 015) is saved once the column exists.
+      // The line's unit (migration 015) and GST % (migration 023) are saved once the columns exist.
       const withUnit = await quotationUnitReady();
       const insertItem = db.prepare(
         `INSERT INTO quotation_item (
           quotation_id, product_id, part_no, description, hsn_sac, make, qty, price, amount,
           actual_unit_price, discount_type, discount_value, product_discount_amount,
-          after_product_discount_amount, overall_discount_allocated, final_unit_price, final_line_total, key_features${withUnit ? ', unit' : ''}
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb${withUnit ? ', ?' : ''})`
+          after_product_discount_amount, overall_discount_allocated, final_unit_price, final_line_total, key_features${withUnit ? ', unit' : ''}${withLineGst ? ', tax_percent' : ''}
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb${withUnit ? ', ?' : ''}${withLineGst ? ', ?' : ''})`
       );
 
       for (const it of processedItems) {
@@ -811,7 +833,8 @@ router.post('/', moduleGuard, async (req, res) => {
           it.final_line_total,
           // Key features typed on the form for this line; null when the caller sent none (older callers).
           Array.isArray(it.key_features) || typeof it.key_features === 'string' ? JSON.stringify(cleanFeatures(it.key_features)) : null,
-          ...(withUnit ? [cleanUnit(it.unit)] : [])
+          ...(withUnit ? [cleanUnit(it.unit)] : []),
+          ...(withLineGst ? [perItem ? it.tax_percent : null] : [])
         );
 
         // Update product master default price when modified in quotation
@@ -881,10 +904,13 @@ router.put('/:id', moduleGuard, async (req, res) => {
       }
     }
 
-    const taxPercent = tax_percent ?? existing.tax_percent;
+    // "GST per product" (migration 023): each line's own rate; the quotation keeps the default rate (never 0, which means "No GST").
+    const withLineGst = await lineGstReady();
+    const perItem = withLineGst && isPerItemRequest(req.body, { lumpSum: !!lumpSum });
+    const taxPercent = perItem ? Number(tax_percent ?? existing.tax_percent) || 18 : tax_percent ?? existing.tax_percent;
     const dType = discount_type !== undefined ? discount_type : (existing.discount_type || 'percentage');
     const dVal = discount_value !== undefined ? discount_value : (existing.discount_value || 0);
-    const calcResult = computeTotals(items, taxPercent, dType, dVal);
+    const calcResult = computeTotals(items, taxPercent, dType, dVal, { perItem });
     const { processedItems, grossSubtotal, productDiscountTotal, subtotalAfterProductDiscounts, subtotal, discountType, discountValue, discountPercent, discountAmount, taxableAmount, taxAmount, roundOff, total } = calcResult;
 
     await db.transaction(async () => {
@@ -936,14 +962,14 @@ router.put('/:id', moduleGuard, async (req, res) => {
       }
 
       await db.prepare(`DELETE FROM quotation_item WHERE quotation_id = ?`).run(req.params.id);
-      // The line's unit (migration 015) is saved once the column exists.
+      // The line's unit (migration 015) and GST % (migration 023) are saved once the columns exist.
       const withUnit = await quotationUnitReady();
       const insertItem = db.prepare(
         `INSERT INTO quotation_item (
           quotation_id, product_id, part_no, description, hsn_sac, make, qty, price, amount,
           actual_unit_price, discount_type, discount_value, product_discount_amount,
-          after_product_discount_amount, overall_discount_allocated, final_unit_price, final_line_total, key_features${withUnit ? ', unit' : ''}
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb${withUnit ? ', ?' : ''})`
+          after_product_discount_amount, overall_discount_allocated, final_unit_price, final_line_total, key_features${withUnit ? ', unit' : ''}${withLineGst ? ', tax_percent' : ''}
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb${withUnit ? ', ?' : ''}${withLineGst ? ', ?' : ''})`
       );
 
       for (const it of processedItems) {
@@ -998,7 +1024,8 @@ router.put('/:id', moduleGuard, async (req, res) => {
           it.final_line_total,
           // Key features typed on the form for this line; null when the caller sent none (older callers).
           Array.isArray(it.key_features) || typeof it.key_features === 'string' ? JSON.stringify(cleanFeatures(it.key_features)) : null,
-          ...(withUnit ? [cleanUnit(it.unit)] : [])
+          ...(withUnit ? [cleanUnit(it.unit)] : []),
+          ...(withLineGst ? [perItem ? it.tax_percent : null] : [])
         );
 
         // Update product master default price when modified in quotation

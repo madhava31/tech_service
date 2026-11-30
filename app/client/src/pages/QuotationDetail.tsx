@@ -14,6 +14,7 @@ import { isManualOrderNumber } from '../lib/manualOrder';
 import { useAuth } from '../auth';
 import { fmtDay } from '../components/ds/format';
 import { QuotationPayments } from '../components/QuotationPayments';
+import { isPerItemGst, lineGstFigures, lineRate } from '../lib/quotationGst';
 
 function formatDate(d: string | null) {
   if (!d) return '-';
@@ -246,8 +247,19 @@ export default function QuotationDetail() {
   }
 
   const statusColor = STAGE_COLORS[quotation.status] || 'rgb(var(--muted))';
+  // "GST per product" (migration 023): each line has its own GST %; such a quotation is never "No GST".
+  const perItemGst = isPerItemGst(quotation.items, quotation.pricing_mode === 'lump_sum');
+  const quoteRate = Number(quotation.tax_percent || 0);
+  const rateOf = (it: { tax_percent?: number | null }) => (perItemGst ? lineRate(it.tax_percent, quoteRate) : quoteRate);
   // "No GST" (saved as GST rate 0): prices are before GST, no GST columns or rows, and the terms say "GST: 18% extra".
-  const noGst = quotation.tax_percent !== undefined && quotation.tax_percent !== null && Number(quotation.tax_percent) === 0;
+  const noGst = !perItemGst && quotation.tax_percent !== undefined && quotation.tax_percent !== null && Number(quotation.tax_percent) === 0;
+  // GST per product: the GST per rate, after the overall discount is shared across the lines (as saved and printed).
+  const gstGroups = perItemGst
+    ? lineGstFigures(
+        (quotation.items || []).map((it) => ({ after: Number(it.final_line_total ?? it.amount ?? 0), tax_percent: it.tax_percent })),
+        { overallDiscount: Number(quotation.overall_discount_amount || 0), defaultRate: quoteRate, perItem: true }
+      ).byRate.filter((g) => g.tax > 0.004)
+    : [];
 
   return (
     <div className="ts-page-pad flex flex-col gap-4 pb-6">
@@ -482,9 +494,13 @@ export default function QuotationDetail() {
         <section className="ts-card ts-white" style={{ ['--i' as string]: 0, marginBottom: 16 }}>
           {(() => {
             // What was ordered in total over all POs (repeat orders add up): quantity x unit price, plus GST.
+            // GST per product: each line adds its own rate.
             const unit = new Map((quotation?.items || []).map((it) => [it.id, Number(it.final_unit_price ?? it.actual_unit_price ?? it.price ?? 0)]));
-            const orderedExGst = poList.pos.reduce((sum, p) => sum + p.items.reduce((s2, it) => s2 + Number(it.qty) * (unit.get(it.quotation_item_id) || 0), 0), 0);
-            const withGst = orderedExGst * (1 + Number(quotation?.tax_percent || 0) / 100);
+            const lineGstRate = new Map((quotation?.items || []).map((it) => [it.id, rateOf(it)]));
+            const withGst = poList.pos.reduce(
+              (sum, p) => sum + p.items.reduce((s2, it) => s2 + Number(it.qty) * (unit.get(it.quotation_item_id) || 0) * (1 + (lineGstRate.get(it.quotation_item_id) ?? quoteRate) / 100), 0),
+              0
+            );
             const money = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             return (
               <div className="ts-ch">
@@ -664,7 +680,7 @@ export default function QuotationDetail() {
                 const actualPrice = Number(it.actual_unit_price !== undefined ? it.actual_unit_price : it.price);
                 const lineTotal = Number(it.final_line_total !== undefined ? it.final_line_total : (it.amount || actualPrice * it.qty));
                 // Same columns as the PO / PI: the GST on the line and the line amount (taxable + GST).
-                const taxRate = Number(quotation.tax_percent || 0);
+                const taxRate = rateOf(it);
                 const gstAmt = (lineTotal * taxRate) / 100;
                 const lineDiscount = Math.max(0, Math.round((actualPrice * Number(it.qty) - lineTotal) * 100) / 100);
                 const grossLine = actualPrice * Number(it.qty);
@@ -707,13 +723,12 @@ export default function QuotationDetail() {
               })}
             </tbody>
             {quotation.pricing_mode !== 'lump_sum' && !!quotation.items?.length && (() => {
-              const rate = Number(quotation.tax_percent || 0);
               const t = quotation.items!.reduce((a, it) => {
                 const line = Number(it.final_line_total !== undefined ? it.final_line_total : (it.amount || 0));
                 const price = Number(it.actual_unit_price !== undefined ? it.actual_unit_price : it.price);
-                return { qty: a.qty + Number(it.qty), disc: a.disc + Math.max(0, Math.round((price * Number(it.qty) - line) * 100) / 100), taxable: a.taxable + line };
-              }, { qty: 0, disc: 0, taxable: 0 });
-              const gst = (t.taxable * rate) / 100;
+                return { qty: a.qty + Number(it.qty), disc: a.disc + Math.max(0, Math.round((price * Number(it.qty) - line) * 100) / 100), taxable: a.taxable + line, gst: a.gst + (line * rateOf(it)) / 100 };
+              }, { qty: 0, disc: 0, taxable: 0, gst: 0 });
+              const gst = t.gst;
               const f = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
               return (
                 <tfoot>
@@ -780,6 +795,13 @@ export default function QuotationDetail() {
               <span>GST:</span>
               <span>18% extra</span>
             </div>
+          ) : perItemGst ? (
+            gstGroups.map((g) => (
+              <div key={g.rate} className="flex justify-between w-72 text-subtle">
+                <span>GST {g.rate}%:</span>
+                <span>₹{g.tax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+            ))
           ) : (
             <div className="flex justify-between w-72 text-subtle">
               <span>GST Tax ({quotation.tax_percent}%):</span>

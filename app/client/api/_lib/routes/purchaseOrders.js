@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import db from '../db/index.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
+import { lineGstReady } from '../quotations/lineGst.js';
 import { nextNumber } from '../db/numbering.js';
 import { streamPurchaseOrderPdf } from '../pdf/documents.js';
 import { requireAdminFor } from '../auth/middleware.js';
@@ -37,13 +38,20 @@ router.get('/received', async (req, res) => {
   try {
     if (!(await poReceivedReady())) return res.json([]);
     const own = req.user?.role === 'admin' ? '' : 'WHERE q.created_by_user_id = ?';
+    // With "GST per product" (migration 023) each line adds its own GST %, else the quotation's one rate.
+    const unitPrice = 'COALESCE(qi.final_unit_price, qi.actual_unit_price, qi.price, 0)';
+    const value = (await lineGstReady())
+      ? `(SELECT COALESCE(SUM(pi.qty * ${unitPrice} * (1 + COALESCE(qi.tax_percent, q.tax_percent, 0) / 100.0)), 0)
+            FROM quotation_po_item pi JOIN quotation_item qi ON qi.id = pi.quotation_item_id
+           WHERE pi.quotation_po_id = p.id)`
+      : `(SELECT COALESCE(SUM(pi.qty * ${unitPrice}), 0)
+            FROM quotation_po_item pi JOIN quotation_item qi ON qi.id = pi.quotation_item_id
+           WHERE pi.quotation_po_id = p.id) * (1 + COALESCE(q.tax_percent, 0) / 100.0)`;
     const rows = await db
       .prepare(
         `SELECT p.id, p.po_number AS number, p.po_date AS date, p.po_number AS client_po_ref, 'Received' AS status,
                 q.id AS quotation_id, q.number AS quotation_number, c.name AS company_name,
-                (SELECT COALESCE(SUM(pi.qty * COALESCE(qi.final_unit_price, qi.actual_unit_price, qi.price, 0)), 0)
-                   FROM quotation_po_item pi JOIN quotation_item qi ON qi.id = pi.quotation_item_id
-                  WHERE pi.quotation_po_id = p.id) * (1 + COALESCE(q.tax_percent, 0) / 100.0) AS total
+                ${value} AS total
            FROM quotation_po p
            JOIN quotation q ON q.id = p.quotation_id
            JOIN company c ON c.id = q.company_id

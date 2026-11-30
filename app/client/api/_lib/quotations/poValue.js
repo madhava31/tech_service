@@ -5,16 +5,25 @@
 // unit price (after discounts), plus GST. Repeat POs add up. A quotation that was marked accepted before PO received
 // existed, or when migration 008 is not applied, keeps its quotation amount.
 import { poReceivedReady } from './poReceived.js';
+import { lineGstReady } from './lineGst.js';
 
 const UNIT_PRICE = 'COALESCE(qi.final_unit_price, qi.actual_unit_price, qi.price, 0)';
 
-/** SQL for the ordered value of quotation `alias` (a correlated sub-select). */
-export function orderedValueSql(alias = 'q', { withGst = true } = {}) {
-  const sum = `(SELECT COALESCE(SUM(pi.qty * ${UNIT_PRICE}), 0)
-      FROM quotation_po_item pi
+/**
+ * SQL for the ordered value of quotation `alias` (a correlated sub-select). lineGst (migration 023 applied): each line's
+ * own GST % ("GST per product"), else the quotation's one rate.
+ */
+export function orderedValueSql(alias = 'q', { withGst = true, lineGst = false } = {}) {
+  const rows = `FROM quotation_po_item pi
       JOIN quotation_po p ON p.id = pi.quotation_po_id
       JOIN quotation_item qi ON qi.id = pi.quotation_item_id
-     WHERE p.quotation_id = ${alias}.id)`;
+     WHERE p.quotation_id = ${alias}.id`;
+  if (withGst && lineGst) {
+    return `(SELECT COALESCE(SUM(pi.qty * ${UNIT_PRICE} * (1 + COALESCE(qi.tax_percent, ${alias}.tax_percent, 0) / 100.0)), 0)
+      ${rows})`;
+  }
+  const sum = `(SELECT COALESCE(SUM(pi.qty * ${UNIT_PRICE}), 0)
+      ${rows})`;
   return withGst ? `(${sum} * (1 + COALESCE(${alias}.tax_percent, 0) / 100.0))` : sum;
 }
 
@@ -25,7 +34,8 @@ export function orderedValueSql(alias = 'q', { withGst = true } = {}) {
 export async function receivedValueSql(alias = 'q', { withGst = true, fallback } = {}) {
   const fb = fallback || `${alias}.total`;
   if (!(await poReceivedReady())) return fb;
-  return `CASE WHEN EXISTS (SELECT 1 FROM quotation_po p0 WHERE p0.quotation_id = ${alias}.id) THEN ${orderedValueSql(alias, { withGst })} ELSE ${fb} END`;
+  const lineGst = withGst && (await lineGstReady());
+  return `CASE WHEN EXISTS (SELECT 1 FROM quotation_po p0 WHERE p0.quotation_id = ${alias}.id) THEN ${orderedValueSql(alias, { withGst, lineGst })} ELSE ${fb} END`;
 }
 
 /**

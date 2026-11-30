@@ -3,6 +3,17 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { FONT_REGULAR_PATH, FONT_BOLD_PATH, imageBuffer, amountInWordsWithPaise } from './documents.js';
+import { lineRate, lineGstFigures } from '../quotations/lineGst.js';
+
+const rateText = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+/** GST per product: the taxable amount and GST per rate, after the overall discount is shared across the lines. */
+export function gstByRate(items, overallDiscount, defaultRate) {
+  return lineGstFigures(
+    items.map((it) => ({ after: Number(it.final_line_total ?? it.amount ?? 0), tax_percent: it.tax_percent })),
+    { overallDiscount, defaultRate, perItem: true }
+  ).byRate;
+}
 
 // Quotation PDF in the approved Technicon format (Technicon_Quotation_Sample_TS-26-27-000001.pdf):
 // letterhead, title, number/date, "To" block, bordered product table with a grey header, totals,
@@ -205,7 +216,10 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
   const isInstrument = quotation.quotation_type === 'instrument';
   const taxRate = Number(quotation.tax_percent || 0);
   // "No GST" (rate 0): prices are before GST, no GST is worked out, and the terms say GST is extra.
-  const noGst = quotation.tax_percent !== undefined && quotation.tax_percent !== null && quotation.tax_percent !== '' && taxRate === 0;
+  // "GST per product" (migration 023): each line has its own rate; such a quotation is never "No GST".
+  const perItemGst = !lumpSum && items.some((it) => it.tax_percent !== undefined && it.tax_percent !== null && it.tax_percent !== '');
+  const lineTaxRate = (it) => (perItemGst ? lineRate(it.tax_percent, taxRate) : taxRate);
+  const noGst = !perItemGst && quotation.tax_percent !== undefined && quotation.tax_percent !== null && quotation.tax_percent !== '' && taxRate === 0;
 
   // Standard format: the PO / PI columns. Each line shows its taxable amount (after the product
   // discount), the GST on it and the amount; the overall discount is taken in the totals below.
@@ -243,7 +257,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
     const unit = Number(it.actual_unit_price ?? it.price ?? it.final_unit_price ?? 0);
     const gross = unit;
     const discount = Math.max(0, Math.round((unit * qty - taxable) * 100) / 100);
-    return { gross, discount, taxable, gstAmt: (taxable * taxRate) / 100 };
+    return { gross, discount, taxable, gstAmt: (taxable * lineTaxRate(it)) / 100 };
   };
   // Only print the Discount column when a line has a discount (a lump-sum quotation has no per-line figures at all).
   const showDiscount = !lumpSum && items.some((it) => lineFigures(it).discount > 0.004);
@@ -270,7 +284,8 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       if (showDiscount && discount > 0.004) num('discount', `${rupees(discount)}\n(${discountPct(it, gross, discount)}%)`);
       if (!noGst) {
         num('taxable', rupees(taxable));
-        num('gst', rupees(gstAmt)); // the amount only; the GST rate is shown with the totals
+        // One rate: the amount only (the rate is shown with the totals). GST per product: the line's rate under it.
+        num('gst', perItemGst ? `${rupees(gstAmt)}\n(${rateText(lineTaxRate(it))}%)` : rupees(gstAmt));
       }
       num('amount', rupees(taxable + gstAmt)); // with No GST this is the line's total price
     }
@@ -465,6 +480,17 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
     }
     // No GST: no GST rows at all (the terms say "GST: 18% extra").
     if (noGst) { /* nothing */ }
+    else if (perItemGst) {
+      // GST per product: one row per rate (0% lines have no GST row), split into CGST + SGST or IGST as above.
+      for (const g of gstByRate(items, overall, taxRate)) {
+        if (g.tax <= 0.004) continue;
+        const r = rateText(g.rate);
+        const h = rateText(g.rate / 2);
+        if (sameState === null) rows.push([`GST@${r}%`, g.tax]);
+        else if (sameState) rows.push([`CGST@${h}%`, g.tax / 2], [`SGST@${h}%`, g.tax / 2]);
+        else rows.push([`IGST@${r}%`, g.tax]);
+      }
+    }
     else if (sameState === null) rows.push([`GST@${rate}%`, taxAmount]);
     else if (sameState) rows.push([`CGST@${half}%`, taxAmount / 2], [`SGST@${half}%`, taxAmount / 2]);
     else rows.push([`IGST@${rate}%`, taxAmount]);
