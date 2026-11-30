@@ -169,7 +169,9 @@ export default function SentPoForm() {
     setFirmId(v);
     const home = (v !== '' && firms.find((f) => f.id === v)?.state) || settingsState;
     chooseState(stateOfSupply, home);
-    if (editId || prefixTouched.current) return;
+    // A new PO: another firm means its own series, so the prefix and number always follow the firm (they can be edited after).
+    if (editId) return;
+    prefixTouched.current = false;
     api.sentPos
       .nextNumber(undefined, v === '' ? undefined : v)
       .then((n) => { setPrefix(n.prefix || ''); setSeq(String(n.seq)); })

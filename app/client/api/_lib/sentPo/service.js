@@ -303,17 +303,48 @@ export async function listSentPos(query = {}) {
   return rows;
 }
 
+/** The financial year code of a date (April to March): 2026-11-30 -> "2627", 2027-02-01 -> "2627", 2027-04-01 -> "2728". */
+export function fyCode(date = new Date()) {
+  const d = new Date(new Date(date).getTime() + 5.5 * 3600 * 1000); // India time
+  const y = d.getUTCFullYear();
+  const start = d.getUTCMonth() >= 3 ? y : y - 1;
+  return `${String(start).slice(-2)}${String(start + 1).slice(-2)}`;
+}
+
+/**
+ * The PO prefix for a firm that has no PO yet, built like its quotation series: TSQOT -> TSPO, TSAPQOT -> TSAPPO
+ * (QOT / QTN / QUOT becomes PO), then the year code of the last PO prefix (or the current financial year).
+ * A firm without a quotation prefix: an Andhra Pradesh firm (AP in its code or name) gets TSAPPO, as its quotations get
+ * TSAPQOT; otherwise its code + PO.
+ */
+export function firmPoPrefix(firm, lastPrefix, date = new Date()) {
+  const year = String(lastPrefix || '').match(/(\d{4})$/)?.[1] || fyCode(date);
+  const clean = (v) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  const qp = clean(firm?.quotation_prefix).replace(/\d+$/, '');
+  let base = '';
+  if (qp && /QOT|QTN|QUOT/.test(qp) && qp.replace(/QUOT|QOT|QTN/, '')) base = qp.replace(/QUOT|QOT|QTN/, 'PO');
+  else if (/AP/.test(clean(firm?.firm_code)) || /\bAP\b|ANDHRA/i.test(String(firm?.firm_name || ''))) base = 'TSAPPO';
+  else if (clean(firm?.firm_code)) base = `${clean(firm.firm_code).replace(/\d+$/, '')}PO`;
+  else return String(lastPrefix || '');
+  return `${base}${year}`.slice(0, 20);
+}
+
 /**
  * The next number for a prefix (highest used + 1), and the prefix used last, so a new PO starts from it. With a firm, the
  * prefix and terms come from that firm's last PO (each firm keeps its own series), else from the last PO of any firm.
  */
 export async function nextSentPoNumber(prefix, firmId) {
   let last = null;
+  let firm = null;
   if (isId(firmId) && (await sentPoFirmReady())) {
     last = await db.prepare(`SELECT prefix, terms_title, terms_text FROM sent_po WHERE firm_id = ? ORDER BY id DESC LIMIT 1`).get(Number(firmId));
+    if (!last) firm = await db.prepare(`SELECT firm_code, firm_name, quotation_prefix FROM firm WHERE id = ?`).get(Number(firmId));
   }
+  const ownLast = !!last;
   if (!last) last = await db.prepare(`SELECT prefix, terms_title, terms_text FROM sent_po ORDER BY id DESC LIMIT 1`).get();
-  const p = prefix !== undefined && prefix !== null ? String(prefix) : last?.prefix ?? '';
+  // A firm without a PO yet gets its own prefix (from its quotation series), not the prefix of the other firm.
+  const start = !ownLast && firm ? firmPoPrefix(firm, last?.prefix) : last?.prefix ?? '';
+  const p = prefix !== undefined && prefix !== null ? String(prefix) : start;
   const row = await db.prepare(`SELECT COALESCE(MAX(seq), 0)::int AS n FROM sent_po WHERE lower(prefix) = lower(?)`).get(p);
   return {
     prefix: p,
