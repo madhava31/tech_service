@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { parseProductWorkbook, validateProductRows, MissingColumnError, TooManyRowsError } from '../db/productImporter.js';
 import apiCache from '../cache/apiCache.js';
@@ -154,6 +155,7 @@ router.get('/export.xlsx', async (req, res) => {
     const label = (make || 'all').replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'all';
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="products-${label}.xlsx"`);
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     await workbook.xlsx.write(res);
     res.end();
   } catch (err) {
@@ -193,6 +195,7 @@ router.get('/import/template', async (req, res) => {
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="product-catalogue-template.xlsx"');
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     await workbook.xlsx.write(res);
     res.end();
   } catch (err) {

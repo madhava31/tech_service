@@ -2,6 +2,7 @@ import { Router } from 'express';
 import path from 'path';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { requireAuth, requireAdminFor } from '../auth/middleware.js';
 import { ensureInventorySchema, getUserTable, resolveUserId } from '../db/inventorySchema.js';
@@ -577,6 +578,7 @@ router.get('/stock/template', async (req, res) => {
       hsn_sac: '90279090',
     });
 
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     const buffer = await workbook.xlsx.writeBuffer();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="TECHNICON_Stock_Import_Template.xlsx"');
@@ -1221,6 +1223,7 @@ router.get('/receipts/template', async (req, res) => {
       notes: 'Batch #B-409',
     });
 
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     const buffer = await workbook.xlsx.writeBuffer();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="TECHNICON_Stock_Inward_Template.xlsx"');
@@ -1997,6 +2000,7 @@ router.get('/reservations/template', async (req, res) => {
       notes: 'Order reserve buffer',
     });
 
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     const buffer = await workbook.xlsx.writeBuffer();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="TECHNICON_Reservations_Template.xlsx"');

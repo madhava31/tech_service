@@ -5,6 +5,7 @@ import { getEngineerPerformance } from '../db/engineerService.js';
 import { sendRouteError } from '../http/errors.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
 import { revisionsReady } from '../quotations/negotiation.js';
+import { dayFirstDates } from '../export/excelDates.js';
 
 const router = Router();
 
@@ -88,6 +89,17 @@ function fillSheet(workbook, { title, sheetName, columns, data, filters, clean =
       } else if (col.type === 'percent' && typeof val === 'number') {
         cell.value = val / 100;
         cell.numFmt = '0.0%';
+      } else if (col.type === 'discount' && val && typeof val === 'object') {
+        // A discount as it was entered: { percent: 15 } shows 15%, { amount: 500 } shows ₹500.00.
+        if (Number.isFinite(val.percent)) {
+          cell.value = val.percent / 100;
+          cell.numFmt = Number.isInteger(val.percent) ? '0%' : '0.00%';
+        } else if (Number.isFinite(val.amount)) {
+          cell.value = val.amount;
+          cell.numFmt = '₹#,##0.00';
+        } else {
+          cell.value = '';
+        }
       } else {
         cell.value = val;
       }
@@ -152,6 +164,7 @@ export async function generateExcelBuffer({
   fillSheet(workbook, { title, sheetName, columns, data, filters, clean });
   for (const x of extraSheets) fillSheet(workbook, { title: x.title || title, sheetName: x.sheetName, columns: x.columns, data: x.data, filters, clean });
 
+  dayFirstDates(workbook); // dates as DD-MM-YYYY
   const buffer = await workbook.xlsx.writeBuffer();
   return buffer;
 }
@@ -260,7 +273,8 @@ const QUOTATION_EXPORT_COLUMNS = [
   { key: 'hsn_code', header: 'HSN Code', minWidth: 12, def: true, item: true },
   { key: 'item_qty', header: 'Quantity', type: 'number', align: 'right', minWidth: 12, def: true, item: true },
   { key: 'list_price', header: 'List Price (₹)', type: 'currency', align: 'right', minWidth: 16, def: true, item: true },
-  { key: 'item_discount', header: 'Discount (₹)', type: 'currency', align: 'right', minWidth: 14, def: true, item: true },
+  // As entered on the quotation: a percentage shows as 15%, a discount in rupees as that amount per unit.
+  { key: 'item_discount', header: 'Discount', type: 'discount', align: 'right', minWidth: 14, def: true, item: true },
   { key: 'price_after_discount', header: 'Price After Discount (₹)', type: 'currency', align: 'right', minWidth: 22, def: true, item: true },
   { key: 'line_total', header: 'Total Price (₹)', type: 'currency', align: 'right', minWidth: 18, def: true, item: true },
   { key: 'contact_person', header: 'Customer Name', minWidth: 20, def: true },
@@ -302,6 +316,21 @@ export function exportColumnsFor(available, asked, upgrade) {
   const wanted = (c) => asked.includes(c.key) || (upgrade && asked.length > 0 && c.item && c.def);
   const picked = asked.length ? available.filter(wanted) : available.filter((c) => c.def);
   return picked.length ? picked : available.filter((c) => c.def);
+}
+
+/**
+ * A line's discount as the user entered it on the quotation: { percent } for "Percentage", { amount } (per unit) for
+ * "Flat ₹ per unit". Older lines without a discount type fall back to the per-unit difference between the list price
+ * and the price after discount. No discount gives null (an empty cell).
+ */
+export function discountAsEntered(type, value, listPrice, priceAfter) {
+  const v = Number(value);
+  const t = String(type || '').toLowerCase();
+  if ((t === 'percentage' || t === 'percent') && v > 0) return { percent: Math.round(v * 100) / 100 };
+  if ((t === 'amount' || t === 'flat' || t === 'fixed') && v > 0) return { amount: Math.round(v * 100) / 100 };
+  if (t === 'none') return null;
+  const diff = Math.round((Number(listPrice) - Number(priceAfter)) * 100) / 100;
+  return diff > 0.004 ? { amount: diff } : null;
 }
 
 /** Splits quotation rows into one row per product. A quotation without products keeps a single row. */
@@ -472,6 +501,7 @@ export async function buildQuotationExport(query, scope = {}) {
                   COALESCE(qi.actual_unit_price, qi.price, 0)::float8 AS list_price,
                   COALESCE(qi.final_unit_price, qi.actual_unit_price, qi.price, 0)::float8 AS price_after_discount,
                   COALESCE(qi.final_line_total, qi.qty * COALESCE(qi.final_unit_price, qi.actual_unit_price, qi.price, 0), 0)::float8 AS line_total,
+                  qi.discount_type AS _discount_type, qi.discount_value::float8 AS _discount_value,
                   (to_jsonb(q2) ->> 'pricing_mode') = 'lump_sum' AS _lump_sum
              FROM quotation_item qi
              JOIN quotation q2 ON q2.id = qi.quotation_id
@@ -481,9 +511,8 @@ export async function buildQuotationExport(query, scope = {}) {
         .all(rows.map((r) => r._id));
       const byQuotation = new Map();
       for (const it of items) {
-        const { _qid, _lump_sum, ...rest } = it;
-        // Discount per unit: list price minus the price after discount (product and overall discount together).
-        rest.item_discount = Math.round((Number(rest.list_price) - Number(rest.price_after_discount)) * 100) / 100;
+        const { _qid, _lump_sum, _discount_type, _discount_value, ...rest } = it;
+        rest.item_discount = discountAsEntered(_discount_type, _discount_value, rest.list_price, rest.price_after_discount);
         // A lump-sum quotation has one package price: the lines only hold a split of it, which is not a real unit price,
         // so their price columns stay blank (the quotation's Total Value column still shows the package price).
         if (_lump_sum) { rest.list_price = null; rest.item_discount = null; rest.price_after_discount = null; rest.line_total = null; }

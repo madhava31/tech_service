@@ -45,7 +45,7 @@ describe('column order', () => {
     const header = dl.find((r) => r[0] === 'Date');
     assert.deepEqual(header.slice(0, 14), [
       'Date', 'Quotation No', 'Company Name', 'Part Number', 'Description', 'HSN Code', 'Quantity',
-      'List Price (₹)', 'Discount (₹)', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name', 'Phone Number', 'Email ID',
+      'List Price (₹)', 'Discount', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name', 'Phone Number', 'Email ID',
     ]);
     assert.ok(header.includes('Sales Engineer') && header.includes('Status') && header.includes('Total Value (₹)'), 'the rest follows');
     assert.ok(rows, 'an old live link still builds');
@@ -55,12 +55,12 @@ describe('column order', () => {
 describe('one row per product', () => {
   test('each product is its own row with the quotation columns repeated; a quotation without products keeps one row', async () => {
     const rows = await sheet({ layout: '2', columns: 'quotation_date,quotation_number,customer_name,part_no,item_qty,list_price,item_discount,price_after_discount,line_total,contact_person' }, { clean: true });
-    assert.deepEqual(rows[0], ['Date', 'Quotation No', 'Company Name', 'Part Number', 'Quantity', 'List Price (₹)', 'Discount (₹)', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name']);
+    assert.deepEqual(rows[0], ['Date', 'Quotation No', 'Company Name', 'Part Number', 'Quantity', 'List Price (₹)', 'Discount', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name']);
     assert.equal(rows.length, 4, 'header + 2 product rows + 1 row for the quotation without products');
     assert.equal(rows[1][1], 'Q-1', 'oldest first: the quotation without products comes first');
     assert.deepEqual(rows[2].slice(1, 9), ['Q-2', 'Laurus Labs', 'P-1', 2, 500, 50, 450, 900]);
     assert.deepEqual(rows[3].slice(1, 4), ['Q-2', 'Laurus Labs', 'P-2']);
-    assert.equal(rows[3][6], 0, 'no discount on P-2');
+    assert.equal(rows[3][6] ?? '', '', 'no discount on P-2: an empty cell');
   });
 
   test('a lump-sum quotation lists its products but leaves their prices blank (the lines only hold a split of one package price)', async () => {
@@ -94,7 +94,7 @@ describe('live links made before this change are upgraded to the new layout', ()
     const rows = await sheet({ columns: 'quotation_number,quotation_date,customer_name,contact_person,contact_phone,contact_email,status' }, { clean: true });
     assert.deepEqual(rows[0], [
       'Date', 'Quotation No', 'Company Name', 'Part Number', 'Description', 'HSN Code', 'Quantity',
-      'List Price (₹)', 'Discount (₹)', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name', 'Phone Number', 'Email ID', 'Status',
+      'List Price (₹)', 'Discount', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name', 'Phone Number', 'Email ID', 'Status',
     ]);
     assert.equal(rows.length, 4, 'header + one row per product (Q-1 has none and keeps a single row)');
     assert.equal(rows[1][1], 'Q-1', 'oldest first');
@@ -112,5 +112,48 @@ describe('live links made before this change are upgraded to the new layout', ()
     assert.deepEqual(exportColumnsFor(cols, ['a'], false).map((c) => c.key), ['a']);
     assert.deepEqual(exportColumnsFor(cols, ['a'], true).map((c) => c.key), ['a', 'b'], 'an old link gets the default product columns');
     assert.deepEqual(exportColumnsFor(cols, ['a', 'c'], true).map((c) => c.key), ['a', 'b', 'c']);
+  });
+});
+
+describe('discount as entered, and dates as DD-MM-YYYY', () => {
+  async function cells(query) {
+    const real = db.prepare;
+    const items = [
+      { _qid: 2, part_no: 'PCT', item_qty: 1, list_price: 50, price_after_discount: 42.5, line_total: 42.5, _discount_type: 'percentage', _discount_value: 15 },
+      { _qid: 2, part_no: 'AMT', item_qty: 2, list_price: 1000, price_after_discount: 880, line_total: 1760, _discount_type: 'amount', _discount_value: 120 },
+      { _qid: 2, part_no: 'NONE', item_qty: 1, list_price: 10, price_after_discount: 10, line_total: 10, _discount_type: 'none', _discount_value: 0 },
+    ];
+    db.prepare = (sql) => ({
+      all: async () => (/FROM quotation_item qi/.test(sql) && /_qid/.test(sql) ? items.map((r) => ({ ...r })) : [{ ...QUOTES[0] }]),
+      get: async () => ({ n: 0 }),
+    });
+    try {
+      const { buffer } = await buildQuotationExport(query, { clean: true });
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buffer);
+      return wb.getWorksheet('Quotations');
+    } finally {
+      db.prepare = real;
+    }
+  }
+
+  test('a % discount shows as 15% (not converted to rupees); a rupee discount shows the amount entered; none is empty', async () => {
+    const ws = await cells({ layout: '2', columns: 'part_no,item_discount' });
+    const pct = ws.getRow(2).getCell(2);
+    assert.equal(ws.getRow(2).getCell(1).value, 'PCT');
+    assert.equal(pct.value, 0.15);
+    assert.equal(pct.numFmt, '0%');
+    const amt = ws.getRow(3).getCell(2);
+    assert.equal(amt.value, 120, 'the ₹120 per unit entered, not 120 x 2');
+    assert.equal(amt.numFmt, '₹#,##0.00');
+    assert.equal(ws.getRow(4).getCell(2).value ?? '', '');
+  });
+
+  test('the quotation date is a real date shown as DD-MM-YYYY', async () => {
+    const ws = await cells({ layout: '2', columns: 'quotation_date,quotation_number' });
+    const d = ws.getRow(2).getCell(1);
+    assert.ok(d.value instanceof Date);
+    assert.equal(d.value.toISOString().slice(0, 10), '2026-11-18');
+    assert.equal(d.numFmt, 'dd-mm-yyyy');
   });
 });

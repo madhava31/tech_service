@@ -12,6 +12,7 @@
 //   partly   some of it can
 //   waiting  none of it can: it has to be ordered from the supplier
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
 import { invoicesReady } from '../quotations/invoices.js';
@@ -161,6 +162,7 @@ export async function buildWaitingOrdersExcel(query = {}, ctx = {}) {
     const row = ws.addRow({ ...o, status_label: LABEL[o.status] });
     row.getCell('status_label').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: FILL[o.status] } };
   }
+  dayFirstDates(wb); // dates as DD-MM-YYYY
   const buffer = await wb.xlsx.writeBuffer();
   return { buffer, filename: `TECHNICON_Waiting_Orders_${new Date().toISOString().slice(0, 10)}.xlsx` };
 }

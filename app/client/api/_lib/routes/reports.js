@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
+import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 
 const router = Router();
@@ -223,6 +224,7 @@ router.get('/export', async (req, res) => {
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${type || 'companies'}-report.xlsx"`);
+    dayFirstDates(workbook); // dates as DD-MM-YYYY
     await workbook.xlsx.write(res);
     res.end();
   } catch (err) {
