@@ -23,19 +23,39 @@ export function firmSeries(firm) {
   return null;
 }
 
-/** The firm whose series the number belongs to (the longest matching prefix wins), or null. */
+/** An Andhra Pradesh firm: AP in its code or name (as when the number is made), or its state. */
+export function isApFirm(firm) {
+  return (
+    clean(firm?.firm_code).toUpperCase().includes('AP') ||
+    clean(firm?.firm_name).toUpperCase().includes('AP') ||
+    /andhra/i.test(clean(firm?.state))
+  );
+}
+
+// The prefix followed by anything but a letter: TSQOT matches TSQOT2627/12, not TSQOTX or TSAPQOT.
+const inSeries = (number, series) => new RegExp(`^${escape(series)}([^A-Za-z]|$)`, 'i').test(number);
+
+/**
+ * The firm whose series the number belongs to, or null. A firm's saved quotation prefix can be stale: picking a series on
+ * the quotation form saves it onto whichever firm is selected, so the main firm may also carry TSAPQOT. So an AP series
+ * (TSAPQOT...) goes to an AP firm before any other firm with that prefix, and a non-AP series to a non-AP firm; among
+ * equals the longer prefix wins.
+ */
 export function firmForNumber(number, firms = []) {
   const n = clean(number);
   if (!n) return null;
   let best = null;
-  let bestLen = 0;
+  let bestScore = -Infinity;
   for (const f of firms) {
-    const series = firmSeries(f);
-    if (!series) continue;
-    // The prefix followed by anything but a letter: TSQOT matches TSQOT2627/12, not TSQOTX or TSAPQOT.
-    if (new RegExp(`^${escape(series)}([^A-Za-z]|$)`, 'i').test(n) && series.length > bestLen) {
+    const own = clean(f?.quotation_prefix).toUpperCase();
+    const ownMatch = own && own !== 'QTN' && inSeries(n, own);
+    const apMatch = isApFirm(f) && inSeries(n, 'TSAPQOT');
+    if (!ownMatch && !apMatch) continue;
+    const seriesIsAp = apMatch || (ownMatch && own.includes('AP'));
+    const score = (apMatch ? 4 : 0) + (ownMatch ? 2 + own.length / 100 : 0) + (isApFirm(f) === seriesIsAp ? 1 : -3);
+    if (score > bestScore) {
       best = f;
-      bestLen = series.length;
+      bestScore = score;
     }
   }
   return best;
