@@ -601,6 +601,48 @@ export interface DeliveryChallanItem {
   part_no: string | null;
   description: string;
   qty: number;
+  /** Returnable challans (migration 024): how much of this line has come back. */
+  returned_qty?: number;
+}
+
+/** Where a returnable challan stands (migration 024). days: until (negative: since) the return date. */
+export interface ReturnStatus {
+  state: 'out' | 'due_soon' | 'overdue' | 'part_returned' | 'returned';
+  due: string | null;
+  days: number | null;
+  returned: number;
+  total: number;
+}
+
+export interface ReturnableDueRow {
+  id: number;
+  number: string;
+  customer_name: string;
+  quotation_id: number | null;
+  quotation_number: string | null;
+  expected_return_date: string;
+  items_out: string | null;
+  return_status: ReturnStatus;
+}
+
+export interface ChallanStockLine {
+  part_no: string;
+  product_id: number | null;
+  in_stock: number | null;
+  /** Units the quotation already took out (by an invoice or another challan). */
+  already_out: number;
+}
+
+/** A challan of the order a sale report is for (migration 024). */
+export interface OrderChallan {
+  id: number;
+  number: string;
+  date: string;
+  challan_type: ChallanType;
+  stock_tracked: boolean;
+  items: { product_id: number | null; part_no: string | null; description: string; qty: number; returned_qty: number }[];
+  covered_by: string[];
+  linked: boolean;
 }
 
 /** A delivery challan never carries a price: only part no, description and quantity. */
@@ -623,6 +665,12 @@ export interface DeliveryChallan {
   created_by_user_id: number | null;
   created_by_username?: string | null;
   items: DeliveryChallanItem[];
+  /** Migration 024. */
+  warehouse_id?: number | null;
+  warehouse_name?: string | null;
+  expected_return_date?: string | null;
+  stock_tracked?: boolean;
+  return_status?: ReturnStatus | null;
 }
 
 export interface DeliveryChallanListRow {
@@ -637,6 +685,8 @@ export interface DeliveryChallanListRow {
   created_by_username: string | null;
   /** e.g. "TS-PE-AAS × 1, TS-MT-ANBAL × 2" */
   items_summary: string | null;
+  expected_return_date?: string | null;
+  return_status?: ReturnStatus | null;
 }
 
 /** Body of POST/PUT /delivery-challans; also what /from-quotation returns to pre-fill the form. */
@@ -655,6 +705,9 @@ export interface DeliveryChallanInput {
   job: string;
   remarks: string;
   items: { part_no: string; description: string; qty: number | string }[];
+  /** Migration 024: where the goods leave from, and when a returnable challan comes back. */
+  warehouse_id?: number | null;
+  expected_return_date?: string;
 }
 
 export interface QuotationListParams {
@@ -1494,7 +1547,7 @@ export const api = {
       list: (id: number) => request<QuotationInvoiceList>(`/quotations/${id}/invoices`),
       /** Stock on hand and available of each line, in the warehouse (the default one when none is given). */
       stock: (id: number, warehouseId?: number) =>
-        request<{ warehouse: { id: number; name: string } | null; items: { quotation_item_id: number; tracked: boolean; on_hand: number; available: number; serials?: { id: number; serial_number: string }[] }[] }>(`/quotations/${id}/invoice-stock${warehouseId ? `?warehouseId=${warehouseId}` : ''}`),
+        request<{ warehouse: { id: number; name: string } | null; items: { quotation_item_id: number; tracked: boolean; on_hand: number; available: number; /** Units a delivery challan already sent, not invoiced yet. */ already_sent?: number; serials?: { id: number; serial_number: string }[] }[] }>(`/quotations/${id}/invoice-stock${warehouseId ? `?warehouseId=${warehouseId}` : ''}`),
       create: async (id: number, data: { invoice_number: string; invoice_date?: string; payment_due_date?: string; notes?: string; warehouse_id?: number; /** The customer PO this invoice is against. */ quotation_po_id?: number; items: { quotation_item_id: number; qty: number }[]; /** Serial numbers picked per quotation item id, for products kept by serial number. */ serials?: Record<number, number[]> }) => {
         const res = await request<{ id: number; invoice_number: string; quotation_po_id?: number | null; po_number?: string | null; payment_due_date: string; invoiced_items: number; stock?: { warehouse: string | null; deducted: number; untracked: number } }>(`/quotations/${id}/invoices`, { method: 'POST', body: JSON.stringify(data) });
         clearCache('quotations');
@@ -1819,6 +1872,10 @@ export const api = {
     },
     get: (id: number) => request<DeliveryChallan>(`/delivery-challans/${id}`),
     fromQuotation: (quotationId: number) => request<DeliveryChallanInput>(`/delivery-challans/from-quotation/${quotationId}`),
+    stockCheck: (data: { warehouse_id: number | null; part_nos: string[]; quotation_id?: number | null }) =>
+      request<{ available: boolean; items: ChallanStockLine[] }>('/delivery-challans/stock-check', { method: 'POST', body: JSON.stringify(data) }),
+    returnablesDue: (days = 3) => request<{ available: boolean; challans: ReturnableDueRow[] }>(`/delivery-challans/returnables-due?days=${days}`),
+    recordReturn: (id: number, items: { id: number; qty: number }[]) => request<DeliveryChallan>(`/delivery-challans/${id}/return`, { method: 'POST', body: JSON.stringify({ items }) }),
     create: (data: DeliveryChallanInput) => request<DeliveryChallan>('/delivery-challans', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: DeliveryChallanInput) => request<DeliveryChallan>(`/delivery-challans/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: number) => request<{ success: boolean; id: number }>(`/delivery-challans/${id}`, { method: 'DELETE' }),
@@ -2222,6 +2279,14 @@ export const api = {
       return request<SaleReportListResponse>(`/sale-reports${qs ? `?${qs}` : ''}`);
     },
     get: (id: number) => request<SaleReportDetailResponse>(`/sale-reports/${id}`),
+    /** The delivery challans of an order (migration 024): with a quotation, its challans; else the customer's challans. */
+    dcStatus: (params: { quotationId?: number | null; companyName?: string; reportId?: number | null }) => {
+      const q = new URLSearchParams();
+      if (params.quotationId) q.set('quotationId', String(params.quotationId));
+      else if (params.companyName) q.set('companyName', params.companyName);
+      if (params.reportId) q.set('reportId', String(params.reportId));
+      return request<{ available: boolean; challans: OrderChallan[]; already_out?: Record<string, number> }>(`/sale-reports/dc-status?${q}`);
+    },
     getSourceDocItems: (type: 'quotation' | 'po' | 'pi', id: number) =>
       request<SaleReportSourceDocResponse>(`/sale-reports/source-doc/${type}/${id}`),
     create: (data: {
@@ -2964,6 +3029,10 @@ export interface SaleReport {
 }
 
 export interface SaleReportDetailResponse extends SaleReport {
+  /** Migration 024. */
+  stock_tracked?: boolean;
+  delivery_challans?: { id: number; number: string }[];
+  stock_out?: Record<string, number>;
   company_address?: string | null;
   company_state?: string | null;
   company_gstin?: string | null;

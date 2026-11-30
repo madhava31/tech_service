@@ -6,7 +6,7 @@
 //   prefill   quotation item id -> pending quantity, to open the invoice dialog with all of it filled in
 
 type Line = { id?: number; qty: number | string };
-type LineStock = Record<number, { tracked: boolean; available: number }>;
+type LineStock = Record<number, { tracked: boolean; available: number; already_sent?: number }>;
 
 export type DispatchState = {
   /** Lines with something still to send. */
@@ -32,7 +32,8 @@ export function dispatchState(items: Line[], ordered: Record<number, number>, in
     pendingLines += 1;
     prefill[it.id] = pending;
     const s = stock[it.id];
-    if (!s?.tracked || s.available >= pending - 1e-9) inStockLines += 1;
+    // Goods already sent by a delivery challan count as covered.
+    if (!s?.tracked || s.available + (s.already_sent || 0) >= pending - 1e-9) inStockLines += 1;
   }
   return { pendingLines, inStockLines, ready: pendingLines > 0 && inStockLines === pendingLines, prefill };
 }

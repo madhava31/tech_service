@@ -32,7 +32,8 @@ import {
   getStoredDateRange,
   type DateRangePreset,
 } from '../lib/date-presets';
-import { api, type AttentionData, type DashboardFollowUpsData } from '../api';
+import { api, type AttentionData, type DashboardFollowUpsData, type ReturnableDueRow } from '../api';
+import { fmtDay } from './ds/format';
 import { queryClient } from '../lib/queryClient';
 
 export function AppHeader({
@@ -55,6 +56,8 @@ export function AppHeader({
   const [attentionData, setAttentionData] = useState<AttentionData | null>(null);
   const [followUpsData, setFollowUpsData] = useState<DashboardFollowUpsData | null>(null);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
+  // Returnable delivery challans due back within 3 days or overdue ("items to get back").
+  const [returnsDue, setReturnsDue] = useState<ReturnableDueRow[]>([]);
 
   const refreshRef = useRef<HTMLSpanElement>(null);
   const dateMenuRef = useRef<HTMLDivElement>(null);
@@ -65,6 +68,7 @@ export function AppHeader({
   // Load notification summaries through shared queryClient (deduplicated with Dashboard)
   const fetchNotifications = async (force = false) => {
     setLoadingNotifs(true);
+    api.deliveryChallans.returnablesDue(3).then((r) => setReturnsDue(r.challans)).catch(() => setReturnsDue([]));
     try {
       const [att, fol] = await Promise.all([
         queryClient
@@ -170,7 +174,7 @@ export function AppHeader({
   // Compute notification items & count
   const overdueCount = followUpsData?.summary?.overdueCount || 0;
   const dueTodayCount = followUpsData?.summary?.dueTodayCount || 0;
-  const badgeCount = overdueCount + dueTodayCount + (attentionData?.items?.length || 0);
+  const badgeCount = overdueCount + dueTodayCount + (attentionData?.items?.length || 0) + returnsDue.length;
 
   const notifItems: Array<{
     id: string;
@@ -182,6 +186,30 @@ export function AppHeader({
     badge?: string;
     badgeBg?: string;
   }> = [];
+
+  for (const dc of returnsDue.slice(0, 5)) {
+    const late = dc.return_status.state === 'overdue';
+    notifItems.push({
+      id: `return-${dc.id}`,
+      title: `Get back from ${dc.customer_name}`,
+      description: `${dc.number}: ${dc.items_out || 'goods'} · ${late ? 'was due' : 'due'} ${fmtDay(dc.expected_return_date)}`,
+      route: `/delivery-challans/${dc.id}/preview`,
+      icon: <AlertTriangleIcon className={`size-4 ${late ? 'text-bad' : 'text-warn'}`} />,
+      iconBg: late ? 'bg-badbg' : 'bg-warnbg',
+      badge: late ? 'Overdue' : 'Due soon',
+      badgeBg: late ? 'bg-badbg text-bad' : 'bg-warnbg text-warn',
+    });
+  }
+  if (returnsDue.length > 5) {
+    notifItems.push({
+      id: 'returns-more',
+      title: `${returnsDue.length - 5} more returnable challans due`,
+      description: 'Open the delivery challans due back.',
+      route: '/delivery-challans?due=1',
+      icon: <AlertTriangleIcon className="size-4 text-warn" />,
+      iconBg: 'bg-warnbg',
+    });
+  }
 
   if (overdueCount > 0) {
     notifItems.push({

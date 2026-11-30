@@ -1,7 +1,7 @@
 import { CheckIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, ChallanType, DeliveryChallanInput, Product } from '../api';
+import { api, ChallanStockLine, ChallanType, DeliveryChallanInput, Product, Warehouse } from '../api';
 
 // Delivery challan form: blank (manual), pre-filled from a quotation (?quotation=<id>), or editing an
 // existing challan (/:id/edit). Part number, description and quantity only: there are no price fields.
@@ -49,6 +49,22 @@ export default function DeliveryChallanForm() {
   const [loading, setLoading] = useState(Boolean(fromQuotationId || isEdit));
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  // Stock (migration 024): where the goods leave from, what is in stock per part, and the return date of a returnable.
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [warehouseId, setWarehouseId] = useState<number | ''>('');
+  const [savedWarehouse, setSavedWarehouse] = useState(false);
+  const [returnDate, setReturnDate] = useState('');
+  const [stock, setStock] = useState<Record<string, ChallanStockLine> | null>(null);
+
+  useEffect(() => {
+    api.inventory
+      .listWarehouses(true)
+      .then((w) => {
+        setWarehouses(w);
+        if (!isEdit) setWarehouseId((cur) => cur || w.find((x) => x.is_default)?.id || w[0]?.id || '');
+      })
+      .catch(() => setWarehouses([]));
+  }, [isEdit]);
 
   useEffect(() => {
     api.products.list().then(setProducts).catch(() => setProducts([]));
@@ -102,6 +118,9 @@ export default function DeliveryChallanForm() {
           });
           setQuotation(dc.quotation_id ? { id: dc.quotation_id, number: dc.quotation_number || '' } : null);
           setLines(dc.items.map((it) => newLine({ part_no: it.part_no || '', description: it.description, qty: String(it.qty) })));
+          setWarehouseId(dc.warehouse_id || '');
+          setSavedWarehouse(!!dc.stock_tracked && !!dc.warehouse_id);
+          setReturnDate(day(dc.expected_return_date));
         })
         .catch((e) => !stale && setErrors([e.message]))
         .finally(done);
@@ -130,12 +149,29 @@ export default function DeliveryChallanForm() {
   }
   const removeLine = (key: number) => setLines((ls) => ls.filter((l) => l.key !== key));
   const isManual = !quotation;
+  const returnable = form.challan_type === 'returnable';
+
+  // "In stock here" per part number; with a quotation, also what that order already took out.
+  const partKey = lines.map((l) => l.part_no.trim().toUpperCase()).filter(Boolean).sort().join('|');
+  useEffect(() => {
+    if (!warehouseId || !partKey) { setStock(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      api.deliveryChallans
+        .stockCheck({ warehouse_id: Number(warehouseId), part_nos: partKey.split('|'), quotation_id: quotation?.id ?? null })
+        .then((r) => { if (live) setStock(r.available ? Object.fromEntries(r.items.map((x) => [x.part_no.toUpperCase(), x])) : null); })
+        .catch(() => { if (live) setStock(null); });
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [warehouseId, partKey, quotation?.id]);
 
   function validate(kept: Line[]): string[] {
     const problems: string[] = [];
     if (!form.customer_name.trim()) problems.push('Enter the customer name.');
     if (!form.date) problems.push('Enter the challan date.');
     if (!kept.length) problems.push('Add at least one item.');
+    if (returnable && !returnDate) problems.push('Enter the date the goods should come back.');
+    if (returnable && returnDate && returnDate < form.date) problems.push('The return date cannot be before the challan date.');
     kept.forEach((l, i) => {
       if (!l.description.trim()) problems.push(`Item ${i + 1}: enter a description.`);
       if (!(Number(l.qty) > 0)) problems.push(`Item ${i + 1}: quantity must be more than 0.`);
@@ -152,6 +188,8 @@ export default function DeliveryChallanForm() {
     const payload: DeliveryChallanInput = {
       ...form,
       quotation_id: quotation?.id ?? null,
+      warehouse_id: warehouseId === '' ? null : warehouseId,
+      expected_return_date: returnable ? returnDate : '',
       items: kept.map((l) => ({ part_no: l.part_no.trim(), description: l.description.trim(), qty: Number(l.qty) })),
     };
     setSaving(true);
@@ -232,6 +270,21 @@ export default function DeliveryChallanForm() {
                 <label>Quotation ref.</label>
                 <div className="ts-fi ts-muted" aria-readonly="true">{quotation ? quotation.number : '— (manual challan)'}</div>
               </div>
+              <div className="ts-fld">
+                <label htmlFor="dc-wh">Goods leave from (warehouse)</label>
+                <select id="dc-wh" className="ts-fi" value={warehouseId} disabled={savedWarehouse} onChange={(e) => setWarehouseId(e.target.value ? Number(e.target.value) : '')}>
+                  <option value="">Choose…</option>
+                  {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+                <small className="ts-hint">{savedWarehouse ? 'The stock already left from here.' : 'Saving the challan takes these goods out of stock.'}</small>
+              </div>
+              {returnable && (
+                <div className="ts-fld">
+                  <label htmlFor="dc-ret">Expected return date *</label>
+                  <input id="dc-ret" type="date" className="ts-fi" min={form.date} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+                  <small className="ts-hint">You are reminded 3 days before, and after it passes.</small>
+                </div>
+              )}
             </div>
           </section>
 
@@ -280,7 +333,20 @@ export default function DeliveryChallanForm() {
                   {lines.map((l, i) => (
                     <tr key={l.key}>
                       <td className="ts-muted">{i + 1}</td>
-                      <td><input className="ts-fi font-mono" list="dc-parts" value={l.part_no} onChange={(e) => changePart(l.key, e.target.value)} aria-label={`Item ${i + 1} part number`} /></td>
+                      <td>
+                        <input className="ts-fi font-mono" list="dc-parts" value={l.part_no} onChange={(e) => changePart(l.key, e.target.value)} aria-label={`Item ${i + 1} part number`} />
+                        {(() => {
+                          const s = stock?.[l.part_no.trim().toUpperCase()];
+                          if (!s || !l.part_no.trim()) return null;
+                          if (!s.product_id) return <small className="block text-[11.5px] text-subtle">Not a stock item</small>;
+                          const short = !isEdit && (s.in_stock ?? 0) + s.already_out < Number(l.qty);
+                          return (
+                            <small className={`block text-[11.5px] ${short ? 'text-bad' : 'text-subtle'}`}>
+                              In stock: {s.in_stock}{s.already_out > 0 ? ` · ${s.already_out} already sent on this order` : ''}
+                            </small>
+                          );
+                        })()}
+                      </td>
                       <td><input className="ts-fi" value={l.description} onChange={(e) => updateLine(l.key, { description: e.target.value })} aria-label={`Item ${i + 1} description`} /></td>
                       <td><input className="ts-fi ts-r" type="number" min="0" step="any" value={l.qty} onChange={(e) => updateLine(l.key, { qty: e.target.value })} aria-label={`Item ${i + 1} quantity`} /></td>
                       <td>

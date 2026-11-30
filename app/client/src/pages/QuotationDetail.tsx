@@ -53,7 +53,7 @@ export default function QuotationDetail() {
   // "Add more to this PO": a customer who reuses one PO for a later order.
   const [editPoId, setEditPoId] = useState<number | null>(null);
   // Stock per quotation line in the default warehouse, for the "Dispatch from warehouse" button.
-  const [lineStock, setLineStock] = useState<Record<number, { tracked: boolean; available: number }> | null>(null);
+  const [lineStock, setLineStock] = useState<Record<number, { tracked: boolean; available: number; already_sent?: number }> | null>(null);
   // "Dispatch" from the waiting orders opens the invoice dialog with the items that can ship, already filled in.
   const [searchParams, setSearchParams] = useSearchParams();
   const [dispatchPrefill, setDispatchPrefill] = useState<Record<number, number> | null>(null);
@@ -122,7 +122,7 @@ export default function QuotationDetail() {
     api.quotations.invoices.list(quotationId).then(setInvList).catch(() => setInvList(null));
     api.quotations.invoices
       .stock(quotationId)
-      .then((r) => setLineStock(Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, available: x.available }]))))
+      .then((r) => setLineStock(Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, available: x.available, already_sent: x.already_sent }]))))
       .catch(() => setLineStock(null));
     api.quotations.revisions(quotationId).then(setRevs).catch(() => setRevs(null));
     api.purchaseOrders.list().then((all) => setPos(all.filter((p) => p.quotation_id === quotationId)));
