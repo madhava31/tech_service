@@ -105,7 +105,8 @@ export function streamSentPoPdf(res, { po, items = [], settings = {} }) {
   const R = 'Arimo', B = 'Arimo-Bold';
   doc.pipe(res);
   const s = settings || {};
-  const company = resolveCompanyDetails({}, s);
+  // The firm the PO is from (migration 022) comes first, then System > Settings, as on a quotation.
+  const company = resolveCompanyDetails(po || {}, s);
 
   // ---- letterhead ----
   const logo = imageBuffer(s.logo_image) || (fs.existsSync(LOGO_PATH) ? LOGO_PATH : null);

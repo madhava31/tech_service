@@ -102,7 +102,7 @@ export function SentPosList() {
                 <tr key={po.id}>
                   <td className="p-[11px_10px] font-medium text-fg">
                     <Link to={`/purchase-orders/sent/${po.id}/edit`} className="text-fg hover:underline">{po.number}</Link>
-                    <small className="block text-[11.5px] text-subtle">{po.lines} {po.lines === 1 ? 'item' : 'items'}</small>
+                    <small className="block text-[11.5px] text-subtle">{po.lines} {po.lines === 1 ? 'item' : 'items'}{po.firm_name ? ` · ${po.firm_name}` : ''}</small>
                   </td>
                   <td className="p-[11px_10px] text-fg">{po.supplier_name}</td>
                   <td className="p-[11px_10px] text-subtle">{fmtDay(po.order_date)}</td>

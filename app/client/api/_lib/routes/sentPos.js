@@ -30,7 +30,7 @@ router.get('/', async (req, res) => {
 
 router.get('/next-number', async (req, res) => {
   try {
-    res.json(await nextSentPoNumber(req.query.prefix));
+    res.json(await nextSentPoNumber(req.query.prefix, req.query.firmId));
   } catch (err) {
     fail(res, err, 'Something went wrong. Please try again.');
   }

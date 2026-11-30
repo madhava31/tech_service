@@ -22,6 +22,19 @@ export async function sentPoReady() {
   return ready;
 }
 
+let firmReady = false;
+/** True once migration 022 is applied: a sent PO records the firm it is issued by. */
+export async function sentPoFirmReady() {
+  if (firmReady) return true;
+  try {
+    firmReady = (await missingColumns({ sent_po: ['firm_id'] })).length === 0;
+  } catch (err) {
+    console.error('[sent po] could not check the firm column:', err?.message);
+    return false;
+  }
+  return firmReady;
+}
+
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const str = (v, max, field, { multiline = false } = {}) => {
@@ -98,7 +111,14 @@ export function parseSentPoRequest(body = {}, today = new Date().toISOString().s
   if (!items.length) throw new SentPoError('Add at least one item.');
   if (items.length > 200) throw new SentPoError('A PO can have at most 200 lines.');
 
+  let firmId = null;
+  if (body.firm_id !== undefined && body.firm_id !== null && body.firm_id !== '') {
+    if (!isId(body.firm_id)) throw new SentPoError('Choose a valid firm.');
+    firmId = Number(body.firm_id);
+  }
+
   const out = {
+    firm_id: firmId,
     company_id: companyId,
     supplier_name: supplierName,
     prefix,
@@ -147,7 +167,17 @@ const HEADER_COLUMNS = [
   'round_off_enabled', 'round_off', 'total_qty', 'sub_total', 'total_discount', 'total_tax', 'total', 'advance_amount', 'balance',
   'terms_title', 'terms_text', 'payment_type', 'payment_reference', 'payment_description', 'notes',
 ];
-const headerValues = (p, supplier) => [
+/** The firm the PO is from: it must exist; a new choice must be an active firm (an inactive one already on the PO may stay). */
+async function resolveFirm(parsed, currentFirmId = null) {
+  if (!parsed.firm_id) return null;
+  const f = await db.prepare(`SELECT id, is_active FROM firm WHERE id = ?`).get(parsed.firm_id);
+  if (!f) throw new SentPoError('The chosen firm no longer exists.', 404);
+  if (Number(f.is_active) !== 1 && Number(currentFirmId) !== Number(f.id)) throw new SentPoError('The chosen firm is not active.');
+  return Number(f.id);
+}
+const headerColumns = (withFirm) => (withFirm ? [...HEADER_COLUMNS, 'firm_id'] : HEADER_COLUMNS);
+const headerValues = (p, supplier, withFirm = false, firmId = null) => [...baseValues(p, supplier), ...(withFirm ? [firmId] : [])];
+const baseValues = (p, supplier) => [
   p.prefix, p.seq, p.number, supplier.id, supplier.name, p.order_date, p.due_date, p.state_of_supply, p.price_includes_tax,
   p.round_off_enabled, p.figures.round_off, p.figures.total_qty, p.figures.sub_total, p.figures.total_discount, p.figures.total_tax,
   p.figures.total, p.figures.advance_amount, p.figures.balance,
@@ -180,10 +210,13 @@ export async function createSentPo(body, userId) {
   const parsed = parseSentPoRequest({ ...(body || {}), price_includes_tax: false });
   try {
     return await db.transaction(async () => {
+      const withFirm = await sentPoFirmReady();
+      const firmId = withFirm ? await resolveFirm(parsed) : null;
       const supplier = await resolveSupplier(parsed);
+      const cols = headerColumns(withFirm);
       const info = await db
-        .prepare(`INSERT INTO sent_po (${HEADER_COLUMNS.join(', ')}, created_by_user_id) VALUES (${HEADER_COLUMNS.map(() => '?').join(', ')}, ?) RETURNING id`)
-        .run(...headerValues(parsed, supplier), userId ?? null);
+        .prepare(`INSERT INTO sent_po (${cols.join(', ')}, created_by_user_id) VALUES (${cols.map(() => '?').join(', ')}, ?) RETURNING id`)
+        .run(...headerValues(parsed, supplier, withFirm, firmId), userId ?? null);
       await insertLines(info.lastInsertRowid, parsed);
       return info.lastInsertRowid;
     });
@@ -196,15 +229,17 @@ export async function updateSentPo(id, body) {
   let parsed = parseSentPoRequest({ ...(body || {}), price_includes_tax: false });
   try {
     return await db.transaction(async () => {
-      const exists = await db.prepare(`SELECT id, price_includes_tax FROM sent_po WHERE id = ? FOR UPDATE`).get(id);
+      const withFirm = await sentPoFirmReady();
+      const exists = await db.prepare(`SELECT id, price_includes_tax${withFirm ? ', firm_id' : ''} FROM sent_po WHERE id = ? FOR UPDATE`).get(id);
       if (!exists) throw new SentPoError('PO not found', 404);
       // An older PO saved with prices that already include GST may keep that, or be changed to prices before GST.
       // A PO can never be changed to "prices include GST": that is how GST ended up not being added.
       if (exists.price_includes_tax === true && body?.price_includes_tax === true) parsed = parseSentPoRequest(body);
+      const firmId = withFirm ? await resolveFirm(parsed, exists.firm_id) : null;
       const supplier = await resolveSupplier(parsed);
       await db
-        .prepare(`UPDATE sent_po SET ${HEADER_COLUMNS.map((c) => `${c} = ?`).join(', ')}, updated_at = NOW() WHERE id = ?`)
-        .run(...headerValues(parsed, supplier), id);
+        .prepare(`UPDATE sent_po SET ${headerColumns(withFirm).map((c) => `${c} = ?`).join(', ')}, updated_at = NOW() WHERE id = ?`)
+        .run(...headerValues(parsed, supplier, withFirm, firmId), id);
       await db.prepare(`DELETE FROM sent_po_item WHERE sent_po_id = ?`).run(id);
       await insertLines(id, parsed);
       return id;
@@ -219,13 +254,21 @@ export async function deleteSentPo(id) {
   if (!r.changes) throw new SentPoError('PO not found', 404);
 }
 
-/** The PO with its lines and the supplier's address details (for the page and the PDF). */
+// The firm's letterhead details, named as on a quotation so the same letterhead code prints them.
+const FIRM_SELECT = `, f.firm_name, f.firm_code, f.legal_name AS firm_legal_name,
+       f.address_line_1 AS firm_address_line_1, f.address_line_2 AS firm_address_line_2, f.city AS firm_city, f.state AS firm_state,
+       f.pincode AS firm_pincode, f.gstin AS firm_gstin, f.email AS firm_email, f.phone AS firm_phone`;
+
+/** The PO with its lines, the supplier's address details and the firm it is from (for the page and the PDF). */
 export async function getSentPo(id) {
+  const withFirm = await sentPoFirmReady();
   const po = await db
     .prepare(
       `SELECT s.*, c.address AS company_address, c.state AS company_state, c.gstin AS company_gstin, c.phone AS company_phone,
               c.email AS company_email, c.contact_person AS company_contact_person, u.username AS created_by_username
+              ${withFirm ? FIRM_SELECT : ''}
          FROM sent_po s LEFT JOIN company c ON c.id = s.company_id LEFT JOIN app_user u ON u.id = s.created_by_user_id
+              ${withFirm ? 'LEFT JOIN firm f ON f.id = s.firm_id' : ''}
         WHERE s.id = ?`
     )
     .get(id);
@@ -245,21 +288,31 @@ export async function listSentPos(query = {}) {
   }
   if (isoDay(query.from)) { where.push(`s.order_date >= ?`); params.push(isoDay(query.from)); }
   if (isoDay(query.to)) { where.push(`s.order_date <= ?`); params.push(isoDay(query.to)); }
+  const withFirm = await sentPoFirmReady();
+  if (withFirm && isId(query.firmId)) { where.push(`s.firm_id = ?`); params.push(Number(query.firmId)); }
   const rows = await db
     .prepare(
       `SELECT s.id, s.number, s.order_date, s.due_date, s.supplier_name, s.company_id, s.state_of_supply,
               s.total::float8 AS total, s.advance_amount::float8 AS advance_amount, s.balance::float8 AS balance,
               (SELECT COUNT(*) FROM sent_po_item i WHERE i.sent_po_id = s.id)::int AS lines
-         FROM sent_po s ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+              ${withFirm ? ', s.firm_id, f.firm_name' : ''}
+         FROM sent_po s ${withFirm ? 'LEFT JOIN firm f ON f.id = s.firm_id' : ''} ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY s.order_date DESC, s.id DESC LIMIT 500`
     )
     .all(...params);
   return rows;
 }
 
-/** The next number for a prefix (highest used + 1), and the prefix used last, so a new PO starts from it. */
-export async function nextSentPoNumber(prefix) {
-  const last = await db.prepare(`SELECT prefix, terms_title, terms_text FROM sent_po ORDER BY id DESC LIMIT 1`).get();
+/**
+ * The next number for a prefix (highest used + 1), and the prefix used last, so a new PO starts from it. With a firm, the
+ * prefix and terms come from that firm's last PO (each firm keeps its own series), else from the last PO of any firm.
+ */
+export async function nextSentPoNumber(prefix, firmId) {
+  let last = null;
+  if (isId(firmId) && (await sentPoFirmReady())) {
+    last = await db.prepare(`SELECT prefix, terms_title, terms_text FROM sent_po WHERE firm_id = ? ORDER BY id DESC LIMIT 1`).get(Number(firmId));
+  }
+  if (!last) last = await db.prepare(`SELECT prefix, terms_title, terms_text FROM sent_po ORDER BY id DESC LIMIT 1`).get();
   const p = prefix !== undefined && prefix !== null ? String(prefix) : last?.prefix ?? '';
   const row = await db.prepare(`SELECT COALESCE(MAX(seq), 0)::int AS n FROM sent_po WHERE lower(prefix) = lower(?)`).get(p);
   return {
