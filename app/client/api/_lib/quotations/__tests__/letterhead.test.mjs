@@ -23,6 +23,17 @@ describe('the series decides the firm', () => {
     assert.equal(firmSeries({ firm_code: 'X', quotation_prefix: 'QTN' }), null, 'the plain default QTN is not a series');
   });
 
+  test('the main firm also carrying TSAPQOT (saved from the form) does not take the AP quotations', () => {
+    const hq = { ...HQ, quotation_prefix: 'TSAPQOT' };
+    const ap = { ...AP, legal_name: 'Technicon Services', gstin: '37ACDPY0342G1ZM' };
+    assert.equal(firmForNumber('TSAPQOT2627/5', [hq, ap]).id, 2);
+    // and the AP firm carrying TSQOT does not take the main firm's quotations
+    assert.equal(firmForNumber('TSQOT2627/9', [HQ, { ...AP, quotation_prefix: 'TSQOT' }]).id, 1);
+    const c = resolveCompanyDetails(withLetterhead({ number: 'TSAPQOT2627/5', firm_id: 1, branch_id: null }, [hq, ap], branches), settings);
+    assert.ok(c.address.join('\n').includes('Vijayawada'));
+    assert.ok(c.address.some((l) => /GSTIN: 37/.test(l)), c.address.join(' | '));
+  });
+
   test('TSAPQOT2627/3 is the AP firm, TSQOT2627/12 the main one, an unknown series none', () => {
     assert.equal(firmForNumber('TSAPQOT2627/3', firms).id, 2);
     assert.equal(firmForNumber('tsqot2627/12', firms).id, 1);

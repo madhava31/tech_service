@@ -316,6 +316,11 @@ export default function QuotationNew() {
   async function rememberSeries(newPref: string) {
     setSeriesNote('');
     try {
+      // An AP series (TSAPQOT) belongs to the AP firm and a non-AP series to a non-AP firm: never save one onto the other,
+      // or that firm would take the other firm's quotations (and their letterhead).
+      const firm = firms.find((f) => f.id === Number(firmId));
+      const firmIsAp = !!firm && (firm.code?.toUpperCase().includes('AP') || firm.name?.toUpperCase().includes('AP') || /andhra/i.test(firm.state || ''));
+      if (firm && firmIsAp !== newPref.toUpperCase().includes('AP')) return;
       if (firmId) {
         const saved = await api.firms.update(Number(firmId), { quotation_prefix: newPref });
         setFirms((prev) => prev.map((f) => (f.id === saved.id ? { ...f, quotation_prefix: saved.quotation_prefix ?? newPref } : f)));
