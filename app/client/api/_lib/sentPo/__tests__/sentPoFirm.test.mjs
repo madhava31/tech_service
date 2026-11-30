@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 const { default: express } = await import('express');
 const { default: router } = await import('../../routes/sentPos.js');
-const { SENT_PO_COLUMNS, parseSentPoRequest } = await import('../service.js');
+const { SENT_PO_COLUMNS, parseSentPoRequest, firmPoPrefix, fyCode } = await import('../service.js');
 const { resolveCompanyDetails } = await import('../../pdf/quotationPdf.js');
 const { default: db } = await import('../../db/index.js');
 
@@ -14,8 +14,8 @@ let state;
 beforeEach(() => {
   state = {
     firms: [
-      { id: 1, firm_name: 'TECHNICON SERVICES', state: 'Telangana', is_active: 1 },
-      { id: 2, firm_name: 'TECHNICON SERVICES AP', state: 'Andhra Pradesh', is_active: 1 },
+      { id: 1, firm_name: 'TECHNICON SERVICES', firm_code: 'TS', quotation_prefix: 'TSQOT', state: 'Telangana', is_active: 1 },
+      { id: 2, firm_name: 'TECHNICON SERVICES AP', firm_code: 'TSAP', quotation_prefix: null, state: 'Andhra Pradesh', is_active: 1 },
       { id: 3, firm_name: 'Old firm', state: 'Karnataka', is_active: 0 },
     ],
     pos: [],
@@ -30,6 +30,7 @@ beforeEach(() => {
         return Object.entries(cols).flatMap(([t, cs]) => cs.map((c) => ({ table_name: t, column_name: c })));
       }
       if ((q.replace(/'[^']*'/g, '').match(/\?/g) || []).length !== p.length) throw new Error('parameter count mismatch in: ' + q.slice(0, 80));
+      if (/^SELECT firm_code, firm_name, quotation_prefix FROM firm WHERE id = \?/.test(q)) return state.firms.filter((f) => f.id === p[0]);
       if (/^SELECT id, is_active FROM firm WHERE id = \?/.test(q)) return state.firms.filter((f) => f.id === p[0]);
       if (/^SELECT id, name FROM company WHERE id = \?/.test(q)) return [{ id: 10, name: 'Mettler' }];
       if (/^UPDATE company SET is_supplier/.test(q)) return [];
@@ -136,6 +137,13 @@ describe('Sent PO firm', () => {
     assert.equal(none.body.prefix, 'TSAPPO2627', 'without a firm: the last PO of any firm');
   });
 
+  test("a firm with no PO yet gets its own prefix, not the other firm's prefix: TSPO2627 -> TSAPPO2627, numbered from 1", async () => {
+    await call('POST', '/', po({ firm_id: 1, prefix: 'TSPO2627', seq: 46 }));
+    const b = await call('GET', '/next-number?firmId=2');
+    assert.deepEqual([b.body.prefix, b.body.seq], ['TSAPPO2627', 1]);
+    assert.equal((await call('GET', '/next-number?firmId=1')).body.prefix, 'TSPO2627');
+  });
+
   test('the list can be filtered by firm', async () => {
     await call('POST', '/', po({ firm_id: 1, seq: 1 }));
     await call('POST', '/', po({ firm_id: 2, seq: 2 }));
@@ -152,5 +160,25 @@ describe('Sent PO firm', () => {
     const plain = resolveCompanyDetails({ number: 'X', supplier_name: 'S' }, { company_name: 'Settings Co', address: 'Hyderabad' });
     assert.equal(plain.name, 'Settings Co');
     assert.deepEqual(plain.address, ['Hyderabad']);
+  });
+});
+
+describe('firmPoPrefix', () => {
+  test('from the quotation series: QOT becomes PO, with the year code of the last PO', () => {
+    assert.equal(firmPoPrefix({ quotation_prefix: 'TSQOT' }, 'TSAPPO2627'), 'TSPO2627');
+    assert.equal(firmPoPrefix({ quotation_prefix: 'tsapqot' }, 'TSPO2627'), 'TSAPPO2627');
+    assert.equal(firmPoPrefix({ quotation_prefix: 'TSMTQTN2627' }, 'X2627'), 'TSMTPO2627');
+  });
+  test('no quotation prefix: an AP firm gets TSAPPO, another firm its code + PO', () => {
+    assert.equal(firmPoPrefix({ firm_code: 'TSAP', firm_name: 'Technicon AP' }, 'TSPO2627'), 'TSAPPO2627');
+    assert.equal(firmPoPrefix({ firm_code: 'X1', firm_name: 'Technicon Services Andhra Pradesh' }, 'TSPO2627'), 'TSAPPO2627');
+    assert.equal(firmPoPrefix({ firm_code: 'TSK', firm_name: 'Karnataka' }, 'TSPO2627'), 'TSKPO2627');
+    assert.equal(firmPoPrefix({ quotation_prefix: 'QTN', firm_code: 'TSK' }, 'TSPO2627'), 'TSKPO2627', 'the plain default QTN is not a real series');
+  });
+  test('no earlier PO: the current financial year (April to March, India time)', () => {
+    assert.equal(fyCode('2026-11-30T10:00:00Z'), '2627');
+    assert.equal(fyCode('2027-03-31T12:00:00Z'), '2627');
+    assert.equal(fyCode('2027-03-31T19:00:00Z'), '2728', 'already 1 April in India');
+    assert.equal(firmPoPrefix({ quotation_prefix: 'TSQOT' }, null, '2026-11-30T10:00:00Z'), 'TSPO2627');
   });
 });
