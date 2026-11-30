@@ -2,6 +2,7 @@ import { Router } from 'express';
 import db from '../db/index.js';
 import { nextNumber } from '../db/numbering.js';
 import { streamQuotationPdfV2 } from '../pdf/quotationPdf.js';
+import { applyLetterhead } from '../quotations/letterhead.js';
 import { quotationUnitReady, cleanUnit, quotationItemsWithUnit } from '../quotations/quotationUnit.js';
 import { requireQuotationModule, buildQuotation, nextQuotationNumber, headerValues, insertItems, cleanFeatures } from '../quotations/module.js';
 import apiCache from '../cache/apiCache.js';
@@ -609,7 +610,7 @@ router.get('/:id', async (req, res) => {
       .prepare(`${QUOTATION_DETAIL_SELECT} WHERE q.id = ?`)
       .get(req.params.id);
     if (!rawQuotation) return res.status(404).json({ error: 'Quotation not found' });
-    const quotation = enrichQuotationFirm(rawQuotation);
+    const quotation = enrichQuotationFirm(await applyLetterhead(rawQuotation));
     // unit comes from the product (Nos, Pkt, ...), for the Unit column of the quotation table and PDF.
     const items = await quotationItemsWithUnit(req.params.id);
     // Payment schedule and payments received, once migration 004 has been applied.
@@ -1302,7 +1303,7 @@ router.get('/:id/pdf', async (req, res) => {
       .prepare(`${QUOTATION_DETAIL_SELECT} WHERE q.id = ?`)
       .get(req.params.id);
     if (!rawQuotation) return res.status(404).json({ error: 'Quotation not found' });
-    const quotation = enrichQuotationFirm(rawQuotation);
+    const quotation = enrichQuotationFirm(await applyLetterhead(rawQuotation));
     // unit comes from the product (Nos, Pkt, ...), for the Unit column of the quotation table and PDF.
     const items = await quotationItemsWithUnit(req.params.id);
     const settings = await db.prepare(`SELECT * FROM company_settings WHERE id = 1`).get();
@@ -1337,7 +1338,7 @@ router.get('/:id/pdf', async (req, res) => {
 async function loadQuotationForEmail(id) {
   const rawQuotation = await db.prepare(`${QUOTATION_DETAIL_SELECT} WHERE q.id = ?`).get(id);
   if (!rawQuotation) return null;
-  const quotation = enrichQuotationFirm(rawQuotation);
+  const quotation = enrichQuotationFirm(await applyLetterhead(rawQuotation));
   const items = await quotationItemsWithUnit(id);
   const settings = await db.prepare(`SELECT * FROM company_settings WHERE id = 1`).get();
   let printable = await printableForPdf(quotation, items, settings);
