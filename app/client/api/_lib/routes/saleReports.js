@@ -4,8 +4,41 @@ import { requireAuth, requireAdminFor } from '../auth/middleware.js';
 import { sendRouteError } from '../http/errors.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
+import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 
 const router = Router();
+
+// Stock (migration 024): a sale report takes its goods out of the warehouse when it is CONFIRMED (a draft never does), and
+// puts them back when it is deleted. Goods a delivery challan already sent are not taken out again: with a quotation, the
+// challans, invoices and sale reports of that quotation share one rule; without one, the report lists the challans it
+// covers (sale_report_dc). See stock/orderStock.js.
+
+/** Brings the stock in line with a sale report (call inside its transaction). */
+async function applyReportStock(report, userId, extra) {
+  return applyOrderStock(saleReportScope(report), {
+    warehouseId: report.warehouse_id,
+    ref: { type: REF.SR, id: report.id },
+    backRef: { type: REF.SR_REMOVED, id: report.id },
+    reason: `Sale report ${report.report_number}`,
+    userId,
+    occurredOn: report.sale_date ? String(report.sale_date instanceof Date ? report.sale_date.toISOString() : report.sale_date).slice(0, 10) : undefined,
+    extra,
+  });
+}
+
+/** The challans a sale report without a quotation covers: ids of challans without a quotation; replaces the earlier list. */
+async function saveDcLinks(reportId, dcIds, quotationId) {
+  await db.prepare(`DELETE FROM sale_report_dc WHERE sale_report_id = ?`).run(reportId);
+  if (quotationId) return; // with a quotation the challans of that quotation count by themselves
+  const ids = [...new Set((Array.isArray(dcIds) ? dcIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+  for (const id of ids) {
+    const dc = await db.prepare(`SELECT id FROM delivery_challan WHERE id = ? AND quotation_id IS NULL`).get(id);
+    if (!dc) throw Object.assign(new Error('One of the chosen delivery challans was not found.'), { status: 400 });
+    await db.prepare(`INSERT INTO sale_report_dc (sale_report_id, delivery_challan_id) VALUES (?, ?) ON CONFLICT DO NOTHING`).run(reportId, id);
+  }
+}
+
+const dcIdsOf = (body) => body?.dcIds ?? body?.dc_ids;
 
 // sale_report / sale_report_item come from migration 001. Until it is applied every route answers
 // 503 MIGRATION_REQUIRED with a safe message instead of 'relation "sale_report" does not exist'.
@@ -328,6 +361,48 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
 });
 
 /**
+ * GET /api/sale-reports/dc-status?quotationId=&companyName=
+ * The delivery challans already made for this order, so the form can say "DC created" (stock is not taken out again) or
+ * "No DC" (confirming takes the stock out). With a quotation: the challans of that quotation. Without one: the challans
+ * without a quotation for the same customer name, which the report can tick as covered.
+ */
+router.get('/dc-status', requireAuth, async (req, res) => {
+  try {
+    if (!(await dcStockReady())) return res.json({ available: false, challans: [] });
+    const qid = Number(req.query.quotationId);
+    const name = String(req.query.companyName || '').trim().slice(0, 200);
+    const reportId = Number(req.query.reportId) || null;
+    let rows = [];
+    const sel = `SELECT dc.id, dc.number, dc.date, dc.challan_type, dc.quotation_id, dc.quotation_number, dc.stock_tracked, dc.expected_return_date
+                   FROM delivery_challan dc`;
+    if (Number.isInteger(qid) && qid > 0) rows = await db.prepare(`${sel} WHERE dc.quotation_id = ? ORDER BY dc.date, dc.id`).all(qid);
+    else if (name) rows = await db.prepare(`${sel} WHERE dc.quotation_id IS NULL AND lower(btrim(dc.customer_name)) = lower(?) ORDER BY dc.date DESC, dc.id DESC LIMIT 30`).all(name);
+    // With a quotation: what the order has already taken out, so the form does not ask for that stock again.
+    const alreadyOut = Number.isInteger(qid) && qid > 0 ? Object.fromEntries(await quotationStockOut(qid)) : {};
+    if (!rows.length) return res.json({ available: true, challans: [], already_out: alreadyOut });
+    const ids = rows.map((r) => r.id);
+    const items = await db
+      .prepare(`SELECT delivery_challan_id, product_id, part_no, description, qty::float8 AS qty, COALESCE(returned_qty, 0)::float8 AS returned_qty FROM delivery_challan_item WHERE delivery_challan_id = ANY(?::int[]) ORDER BY line_no`)
+      .all(`{${ids.join(',')}}`);
+    const links = await db
+      .prepare(`SELECT l.delivery_challan_id, l.sale_report_id, sr.report_number FROM sale_report_dc l JOIN sale_report sr ON sr.id = l.sale_report_id WHERE l.delivery_challan_id = ANY(?::int[])`)
+      .all(`{${ids.join(',')}}`);
+    res.json({
+      available: true,
+      already_out: alreadyOut,
+      challans: rows.map((r) => ({
+        ...r,
+        items: items.filter((i) => i.delivery_challan_id === r.id),
+        covered_by: links.filter((l) => l.delivery_challan_id === r.id && l.sale_report_id !== reportId).map((l) => l.report_number),
+        linked: links.some((l) => l.delivery_challan_id === r.id && l.sale_report_id === reportId),
+      })),
+    });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to load the delivery challans of this order.');
+  }
+});
+
+/**
  * GET /api/sale-reports/:id
  * Retrieve sale report details by ID
  */
@@ -368,7 +443,25 @@ router.get('/:id', requireAuth, async (req, res) => {
       `)
       .all(reportId);
 
+    // Stock (migration 024): the challans it covers, and what it took out of the warehouse (net, per product).
+    let stockInfo = {};
+    if (await dcStockReady()) {
+      const dcs = await db.prepare(`SELECT dc.id, dc.number FROM sale_report_dc l JOIN delivery_challan dc ON dc.id = l.delivery_challan_id WHERE l.sale_report_id = ? ORDER BY dc.id`).all(reportId);
+      const moves = await db
+        .prepare(
+          `SELECT product_id, SUM(CASE WHEN movement_type = 'STOCK_OUT' THEN quantity ELSE -quantity END)::float8 AS qty
+             FROM inventory_movement WHERE reference_type = ANY(?::text[]) AND reference_id = ? GROUP BY product_id`
+        )
+        .all(`{${REF.SR},${REF.SR_REMOVED}}`, String(reportId));
+      stockInfo = {
+        stock_tracked: !!report.stock_tracked,
+        delivery_challans: dcs,
+        stock_out: Object.fromEntries(moves.map((m) => [m.product_id, Number(m.qty)])),
+      };
+    }
+
     res.json({
+      ...stockInfo,
       id: report.id,
       report_number: report.report_number,
       company_id: report.company_id,
@@ -428,7 +521,7 @@ router.post('/', requireAuth, async (req, res) => {
     const warehouseId = req.body.warehouseId !== undefined ? req.body.warehouseId : req.body.warehouse_id;
     const sourceType = req.body.sourceType || req.body.source_type || 'DIRECT_EXTERNAL';
     const sourceReference = req.body.sourceReference || req.body.source_reference;
-    const quotationId = req.body.quotationId !== undefined ? req.body.quotationId : (req.body.source_quotation_id !== undefined ? req.body.source_quotation_id : req.body.source_document_id);
+    let quotationId = req.body.quotationId !== undefined ? req.body.quotationId : (req.body.source_quotation_id !== undefined ? req.body.source_quotation_id : req.body.source_document_id);
     const poId = req.body.poId !== undefined ? req.body.poId : req.body.source_po_id;
     const piId = req.body.piId !== undefined ? req.body.piId : req.body.source_pi_id;
     const notes = req.body.notes;
@@ -461,6 +554,16 @@ router.post('/', requireAuth, async (req, res) => {
         `).get();
         whId = createdWh.id;
       }
+    }
+
+    // A report made from a PO or PI belongs to that quotation's order too, so its challans and invoices count (no double stock).
+    if (!quotationId && (await dcStockReady())) {
+      const from = poId
+        ? await db.prepare(`SELECT quotation_id FROM purchase_order WHERE id = ?`).get(Number(poId))
+        : piId
+          ? await db.prepare(`SELECT quotation_id FROM performa_invoice WHERE id = ?`).get(Number(piId))
+          : null;
+      if (from?.quotation_id) quotationId = from.quotation_id;
     }
 
     const reportNumber = await getNextReportNumber('SR');
@@ -514,6 +617,8 @@ router.post('/', requireAuth, async (req, res) => {
       if (eng) validatedSalesEngineerId = eng.id;
     }
 
+    const withStock = await dcStockReady();
+    const reportId = await db.transaction(async () => {
     const insertedReport = await db.prepare(`
       INSERT INTO sale_report (
         report_number, company_id, company_name_snapshot, invoice_number,
@@ -569,6 +674,20 @@ router.post('/', requireAuth, async (req, res) => {
         it.totalPrice
       );
     }
+
+    // Stock (migration 024): the report is handled from now on; confirmed straight away, its goods leave the warehouse.
+    if (withStock) {
+      await db.prepare(`UPDATE sale_report SET stock_tracked = TRUE WHERE id = ?`).run(reportId);
+      await saveDcLinks(reportId, dcIdsOf(req.body), quotationId ? Number(quotationId) : null);
+      if (status === 'CONFIRMED') {
+        await applyReportStock(
+          { id: reportId, report_number: reportNumber, warehouse_id: whId, source_quotation_id: quotationId ? Number(quotationId) : null, sale_date: saleDate || new Date().toISOString().slice(0, 10) },
+          validUserId
+        );
+      }
+    }
+    return reportId;
+    });
 
     res.status(201).json({ id: reportId, report_number: reportNumber, status });
   } catch (err) {
@@ -685,6 +804,10 @@ router.put('/:id', requireAuth, async (req, res) => {
         it.totalPrice
       );
     }
+    // The challans this report covers (a report without a quotation); a draft never moves stock.
+    if ((await dcStockReady()) && dcIdsOf(req.body) !== undefined) {
+      await saveDcLinks(reportId, dcIdsOf(req.body), existing.source_quotation_id);
+    }
 
     res.json({ id: reportId, status: 'DRAFT' });
   } catch (err) {
@@ -707,13 +830,18 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
     if (existing.status !== 'DRAFT') return res.status(400).json({ error: `Cannot confirm report with status '${existing.status}'` });
 
     const validUserId = await resolveUserId(req.user, 'sale_report');
-    await db.prepare(`
-      UPDATE sale_report 
-      SET status = 'CONFIRMED', confirmed_at = NOW(), confirmed_by = ? 
-      WHERE id = ?
-    `).run(validUserId, reportId);
+    const withStock = (await dcStockReady()) && existing.stock_tracked;
+    // Confirming takes the goods out of the warehouse (except what a delivery challan already sent); a shortage undoes both.
+    const moved = await db.transaction(async () => {
+      await db.prepare(`
+        UPDATE sale_report
+        SET status = 'CONFIRMED', confirmed_at = NOW(), confirmed_by = ?
+        WHERE id = ?
+      `).run(validUserId, reportId);
+      return withStock ? applyReportStock(existing, await resolveUserId(req.user)) : null;
+    });
 
-    res.json({ id: reportId, status: 'CONFIRMED' });
+    res.json({ id: reportId, status: 'CONFIRMED', stock: moved ? { out: moved.out, back: moved.back } : null });
   } catch (err) {
     console.error('Failed to confirm sale report:', err);
     sendRouteError(res, err, 400, 'Failed to confirm sale report');
@@ -757,8 +885,15 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
       return res.status(400).json({ error: 'No valid numeric IDs provided' });
     }
 
-    await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ANY(?)`).run(numericIds);
-    await db.prepare(`DELETE FROM sale_report WHERE id = ANY(?)`).run(numericIds);
+    const withStock = await dcStockReady();
+    const reports = withStock ? await db.prepare(`SELECT * FROM sale_report WHERE id = ANY(?)`).all(numericIds) : [];
+    const userId = withStock ? await resolveUserId(req.user) : null;
+    await db.transaction(async () => {
+      await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ANY(?)`).run(numericIds);
+      await db.prepare(`DELETE FROM sale_report WHERE id = ANY(?)`).run(numericIds);
+      // Confirmed reports that took stock out put it back (unless other papers of the same order still need it).
+      for (const r of reports) if (r.stock_tracked && r.status === 'CONFIRMED') await applyReportStock(r, userId, { sr: [r.id] });
+    });
 
     res.json({ success: true, deletedCount: numericIds.length });
   } catch (err) {
@@ -776,11 +911,17 @@ router.delete('/:id', requireAuth, requireAdminFor('delete sale reports'), async
     const reportId = Number(req.params.id);
     if (!reportId) return res.status(400).json({ error: 'Invalid report ID' });
 
-    const existing = await db.prepare(`SELECT id, report_number FROM sale_report WHERE id = ?`).get(reportId);
+    const existing = await db.prepare(`SELECT * FROM sale_report WHERE id = ?`).get(reportId);
     if (!existing) return res.status(404).json({ error: 'Sale report not found' });
 
-    await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ?`).run(reportId);
-    await db.prepare(`DELETE FROM sale_report WHERE id = ?`).run(reportId);
+    const putBack = (await dcStockReady()) && existing.stock_tracked && existing.status === 'CONFIRMED';
+    const userId = putBack ? await resolveUserId(req.user) : null;
+    await db.transaction(async () => {
+      await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ?`).run(reportId);
+      await db.prepare(`DELETE FROM sale_report WHERE id = ?`).run(reportId);
+      // A confirmed report that took stock out puts it back (unless other papers of the same order still need it).
+      if (putBack) await applyReportStock(existing, userId, { sr: [reportId] });
+    });
 
     res.json({ success: true, id: reportId, report_number: existing.report_number });
   } catch (err) {

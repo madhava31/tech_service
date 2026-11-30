@@ -7,7 +7,9 @@ import {
   Product,
   Warehouse,
   SaleReportSourceDocResponse,
+  OrderChallan,
 } from '../../api';
+import { fmtDay } from '../../components/ds/format';
 import {
   ArrowLeft,
   FileText,
@@ -82,6 +84,10 @@ export default function SaleReportNew() {
   const [selectedDocType, setSelectedDocType] = useState<'quotation' | 'po' | 'pi'>('quotation');
   const [availableDocs, setAvailableDocs] = useState<any[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<number | ''>('');
+  // Delivery challans of this order (migration 024): when one exists the goods already left, and stock is not taken again.
+  const [docQuotationId, setDocQuotationId] = useState<number | null>(null);
+  const [dcInfo, setDcInfo] = useState<{ challans: OrderChallan[]; out: Record<string, number> } | null>(null);
+  const [dcPicks, setDcPicks] = useState<number[]>([]);
   const [loadingDoc, setLoadingDoc] = useState(false);
 
   // Line items
@@ -135,6 +141,8 @@ export default function SaleReportNew() {
         setCompanyId(rep.company_id);
         setCompanyName(rep.company_name_snapshot);
         setPhoneNumber(rep.phone_number_snapshot || '');
+        setDocQuotationId(rep.source_quotation_id || null);
+        setDcPicks((rep.delivery_challans || []).map((d) => d.id));
 
         setLineItems(
           rep.items.map((it) => ({
@@ -211,6 +219,7 @@ export default function SaleReportNew() {
         if (res.company.phone) setPhoneNumber(res.company.phone);
       }
       setSourceReference(`${res.sourceType} #${res.documentNumber}`);
+      setDocQuotationId(res.quotationId || null);
 
       const items: SelectedLineItem[] = res.items.map((it) => ({
         id: `source-item-${it.id}`,
@@ -232,6 +241,29 @@ export default function SaleReportNew() {
     } finally {
       setLoadingDoc(false);
     }
+  };
+
+  const linkedQuotationId = sourceMode === 'INTERNAL_DOCUMENT' || isEditing ? docQuotationId : null;
+  const dcName = linkedQuotationId ? '' : companyName.trim();
+  useEffect(() => {
+    if (!linkedQuotationId && !dcName) { setDcInfo(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      api.saleReports
+        .dcStatus({ quotationId: linkedQuotationId, companyName: dcName, reportId: editId ? Number(editId) : null })
+        .then((r) => { if (live) setDcInfo(r.available ? { challans: r.challans, out: r.already_out || {} } : null); })
+        .catch(() => { if (live) setDcInfo(null); });
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [linkedQuotationId, dcName, editId]);
+
+  // Units of a product that already left: the order's (with a quotation), or the ticked challans'.
+  const coveredQty = (productId: number) => {
+    if (!dcInfo) return 0;
+    if (linkedQuotationId) return Number(dcInfo.out[String(productId)] || 0);
+    return dcInfo.challans
+      .filter((d) => dcPicks.includes(d.id))
+      .reduce((a, d) => a + d.items.filter((i) => i.product_id === productId).reduce((b, i) => b + i.qty - i.returned_qty, 0), 0);
   };
 
   // Company autocomplete filter
@@ -344,14 +376,15 @@ export default function SaleReportNew() {
       }
       const st = stockMap[it.productId];
       const available = st ? st.available : 0;
-      if (q > available) {
+      if (q - coveredQty(it.productId) > available) {
         errors.push(
           `Insufficient available stock for ${it.partNo}. Available: ${available}, Requested: ${q}`
         );
       }
     }
     return errors;
-  }, [activeItems, stockMap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItems, stockMap, dcInfo, dcPicks, linkedQuotationId]);
 
   // Submit handler: Save Draft or Confirm
   const handleSubmit = async (confirmImmediately: boolean) => {
@@ -407,6 +440,8 @@ export default function SaleReportNew() {
         piId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'pi' ? Number(selectedDocId) : undefined,
         notes: notes.trim() || undefined,
         taxPercent: Number(taxPercent) || 0,
+        // The challans ticked for a report without a quotation.
+        dcIds: linkedQuotationId ? [] : dcPicks,
         items: activeItems.map((it) => ({
           productId: it.productId,
           partNo: it.partNo,
@@ -513,6 +548,36 @@ export default function SaleReportNew() {
               You can still <strong>Save as Draft</strong>, but confirmation will be blocked until inventory is stocked.
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Delivery challans of this order */}
+      {dcInfo && (linkedQuotationId || companyName.trim()) && (
+        <div className="ts-card ts-white flex flex-col gap-2" style={{ padding: 12 }}>
+          {linkedQuotationId ? (
+            dcInfo.challans.length ? (
+              <p className="m-0 text-[13px]">
+                <b>DC created:</b> {dcInfo.challans.map((d) => `${d.number} on ${fmtDay(d.date)}`).join(', ')}. The goods it sent are not taken out of stock again; only any extra quantity is, when you confirm.
+              </p>
+            ) : (
+              <p className="m-0 text-[13px]"><b>No delivery challan for this order.</b> Confirming this sale report takes the goods out of the warehouse.</p>
+            )
+          ) : dcInfo.challans.length ? (
+            <>
+              <p className="m-0 text-[13px]"><b>Delivery challans for {companyName.trim()}:</b> tick the ones this sale report covers. Their goods are not taken out again.</p>
+              {dcInfo.challans.map((d) => (
+                <label key={d.id} className="flex items-start gap-2 text-[13px]">
+                  <input type="checkbox" className="mt-1" checked={dcPicks.includes(d.id)} onChange={(e) => setDcPicks((p) => (e.target.checked ? [...p, d.id] : p.filter((x) => x !== d.id)))} />
+                  <span>
+                    {d.number} · {fmtDay(d.date)} · {d.items.map((i) => `${i.part_no || i.description} × ${i.qty}`).join(', ')}
+                    {d.covered_by.length > 0 && <span className="text-subtle"> (already on {d.covered_by.join(', ')})</span>}
+                  </span>
+                </label>
+              ))}
+            </>
+          ) : (
+            <p className="m-0 text-[13px]"><b>No delivery challan for this customer.</b> Confirming this sale report takes the goods out of the warehouse.</p>
+          )}
         </div>
       )}
 

@@ -13,6 +13,8 @@ import { readInstrument, saveInstrument } from '../quotations/instrument.js';
 import { requirePoReceived, listPos, createPo, deletePo, updatePo } from '../quotations/poReceived.js';
 import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceStock, invoicesReady, restoreInvoiceStock } from '../quotations/invoices.js';
 import { resolveUserId } from '../db/inventorySchema.js';
+import { dcStockReady, applyOrderStock } from '../stock/orderStock.js';
+import { releaseInvoiceSerials } from '../inventory/serials.js';
 import { NEGOTIATION, ALL_STATUSES, EDITABLE_STATUSES, MODULE_EDITABLE_STATUSES, statusChangeError, takeRevisionSnapshot, dropUnchangedRevision, listRevisions } from '../quotations/negotiation.js';
 import { requireSalesTeam, getSalesTeam, saveSalesTeam, validateTeam, setTeamFromIds, salesTeamReady } from '../quotations/salesTeam.js';
 import { defaultTerms, saveCustomTerms, storedTerms } from '../quotations/terms.js';
@@ -1100,9 +1102,35 @@ router.delete('/:id', async (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Quotation not found' });
     const stockUserId = await resolveUserId(req.user);
 
+    // Migration 024: challans and confirmed sale reports stand for goods that left, so they are removed first.
+    const orderRule = await dcStockReady();
+    if (orderRule) {
+      const held = await db
+        .prepare(
+          `SELECT (SELECT COUNT(*) FROM delivery_challan WHERE quotation_id = ? AND stock_tracked)::int AS dcs,
+                  (SELECT COUNT(*) FROM sale_report WHERE source_quotation_id = ? AND stock_tracked AND status = 'CONFIRMED')::int AS reports`
+        )
+        .get(quotationId, quotationId);
+      if (Number(held?.dcs) > 0 || Number(held?.reports) > 0) {
+        return res.status(409).json({ error: 'This quotation has delivery challans or confirmed sale reports. Delete those first, so their stock is put back correctly.' });
+      }
+    }
+
     await db.transaction(async () => {
       // The invoices of this quotation go with it, so the stock they took out of the warehouse must come back first.
-      if (await invoicesReady()) {
+      if (orderRule) {
+        const invoices = await db.prepare(`SELECT id FROM quotation_invoice WHERE quotation_id = ?`).all(quotationId);
+        const ids = invoices.map((i) => i.id);
+        await db.prepare(`DELETE FROM quotation_invoice WHERE quotation_id = ?`).run(quotationId);
+        await applyOrderStock({ quotationId: Number(quotationId) }, {
+          ref: { type: 'QUOTATION_INVOICE', id: ids[0] ?? 0 },
+          backRef: { type: 'QUOTATION_INVOICE_REMOVED', id: ids[0] ?? 0 },
+          reason: 'Quotation deleted',
+          userId: stockUserId,
+          extra: { inv: ids },
+        });
+        await releaseInvoiceSerials(ids);
+      } else if (await invoicesReady()) {
         const invoices = await db.prepare(`SELECT id, invoice_number FROM quotation_invoice WHERE quotation_id = ?`).all(quotationId);
         await restoreInvoiceStock(invoices, stockUserId, 'removed (quotation deleted)');
       }

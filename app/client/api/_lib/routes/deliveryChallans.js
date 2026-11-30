@@ -4,10 +4,17 @@ import { createSchemaGuard } from '../db/schemaGuard.js';
 import { sendRouteError } from '../http/errors.js';
 import { financialYear } from '../quotations/module.js';
 import { streamDeliveryChallanPdf, streamBlankDeliveryChallanPdf } from '../pdf/deliveryChallanPdf.js';
+import { dcStockReady, applyOrderStock, dcScope, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
+import { resolveUserId } from '../db/inventorySchema.js';
 
 // Delivery challans: from a quotation (pre-filled) or typed manually. A challan stores a snapshot of
 // everything it prints and never carries a price. Visibility follows quotations: a sales person sees
 // the challans they created and those made from their own quotations; an admin sees all.
+//
+// Stock (migration 024): saving a challan takes its goods out of the chosen warehouse, editing it moves the difference,
+// deleting it puts them back. A returnable challan has an expected return date; "Mark returned" puts the goods that came
+// back into stock again. With a quotation, the challan, the invoices and the sale reports share one rule so the same goods
+// leave once (stock/orderStock.js).
 
 const router = Router();
 
@@ -42,10 +49,37 @@ async function findChallan(req, id) {
     )
     .get(id, ...v.params);
   if (!dc) return null;
+  const withStock = await dcStockReady();
   dc.items = await db
-    .prepare(`SELECT id, line_no, product_id, part_no, description, qty FROM delivery_challan_item WHERE delivery_challan_id = ? ORDER BY line_no`)
+    .prepare(
+      `SELECT id, line_no, product_id, part_no, description, qty${withStock ? ', COALESCE(returned_qty, 0)::float8 AS returned_qty' : ''}
+         FROM delivery_challan_item WHERE delivery_challan_id = ? ORDER BY line_no`
+    )
     .all(dc.id);
+  if (withStock && dc.warehouse_id) {
+    dc.warehouse_name = (await db.prepare(`SELECT name FROM warehouse WHERE id = ?`).get(dc.warehouse_id))?.name || null;
+  }
+  dc.return_status = withStock ? returnStatus(dc, dc.items) : null;
   return dc;
+}
+
+const todayIso = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+
+/**
+ * Where a returnable challan stands: returned (everything back), part_returned, overdue (past the return date), due_soon
+ * (within 3 days) or out. A non-returnable challan has none. days: days until (negative: since) the return date.
+ */
+export function returnStatus(dc, items, today = todayIso()) {
+  if (dc.challan_type !== 'returnable') return null;
+  const total = items.reduce((a, it) => a + Number(it.qty || 0), 0);
+  const back = items.reduce((a, it) => a + Number(it.returned_qty || 0), 0);
+  const due = dc.expected_return_date ? String(dc.expected_return_date instanceof Date ? dc.expected_return_date.toISOString() : dc.expected_return_date).slice(0, 10) : null;
+  const days = due ? daysBetween(today, due) : null;
+  if (total > 0 && back >= total - 1e-9) return { state: 'returned', due, days, returned: back, total };
+  const late = days !== null && days < 0;
+  const state = late ? 'overdue' : back > 0 ? 'part_returned' : days !== null && days <= 3 ? 'due_soon' : 'out';
+  return { state, due, days, returned: back, total };
 }
 
 async function visibleQuotation(req, quotationId) {
@@ -114,7 +148,31 @@ async function readChallan(req, body, existing) {
     quotationNumber = q.number;
   }
 
+  // Stock (migration 024): the warehouse the goods leave from (fixed once the challan is saved), and for a returnable
+  // challan the date the goods should come back.
+  let warehouseId = existing ? existing.warehouse_id ?? null : null;
+  let expectedReturnDate = null;
+  if (await dcStockReady()) {
+    if (!existing || !existing.stock_tracked || !existing.warehouse_id) {
+      const w = Number(body.warehouse_id);
+      if (Number.isInteger(w) && w > 0) {
+        const wh = await db.prepare(`SELECT id FROM warehouse WHERE id = ? AND is_active = 1`).get(w);
+        if (!wh) fail('Choose a valid warehouse.');
+        warehouseId = w;
+      } else if (!existing && items.some((it) => it.product_id)) {
+        fail('Choose the warehouse the goods leave from.');
+      }
+    }
+    if (challanType === 'returnable') {
+      expectedReturnDate = text(body.expected_return_date).slice(0, 10) || null;
+      if (!expectedReturnDate) fail('Enter the date the goods should come back.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expectedReturnDate) || Number.isNaN(Date.parse(expectedReturnDate))) fail('Enter a valid return date.');
+      if (expectedReturnDate < date) fail('The return date cannot be before the challan date.');
+    }
+  }
+
   return {
+    warehouseId, expectedReturnDate,
     challanType, date, orderDate, customerName, items, quotationId, quotationNumber,
     invoiceNo: text(body.invoice_no) || null,
     customerAddress: text(body.customer_address) || null,
@@ -132,6 +190,37 @@ async function saveItems(challanId, items) {
   for (const it of items) await insert.run(challanId, it.line_no, it.product_id, it.part_no, it.description, it.qty);
 }
 
+/**
+ * Deletes a challan and puts back the stock it took out (call inside a transaction). Sale reports without a quotation
+ * that covered it take their own goods out again, since the challan no longer sent them.
+ */
+async function removeChallan(dc, userId) {
+  const tracked = !!dc.stock_tracked && (await dcStockReady());
+  const linkedReports = tracked
+    ? await db.prepare(`SELECT sr.id, sr.source_quotation_id, sr.warehouse_id, sr.report_number FROM sale_report_dc l JOIN sale_report sr ON sr.id = l.sale_report_id WHERE l.delivery_challan_id = ?`).all(dc.id)
+    : [];
+  await db.prepare('DELETE FROM delivery_challan_item WHERE delivery_challan_id = ?').run(dc.id);
+  await db.prepare('DELETE FROM delivery_challan WHERE id = ?').run(dc.id);
+  if (!tracked) return;
+  await applyOrderStock(dcScope(dc), {
+    warehouseId: dc.warehouse_id,
+    ref: { type: REF.DC, id: dc.id },
+    backRef: { type: REF.DC_REMOVED, id: dc.id },
+    reason: `DC ${dc.number} deleted`,
+    userId,
+    extra: { dc: [dc.id] },
+  });
+  for (const sr of linkedReports) {
+    await applyOrderStock(saleReportScope(sr), {
+      warehouseId: sr.warehouse_id,
+      ref: { type: REF.SR, id: sr.id },
+      backRef: { type: REF.SR_REMOVED, id: sr.id },
+      reason: `Sale report ${sr.report_number}: DC ${dc.number} deleted`,
+      userId,
+    });
+  }
+}
+
 // GET /api/delivery-challans?quotationId=&createdBy=
 router.get('/', async (req, res) => {
   try {
@@ -146,12 +235,22 @@ router.get('/', async (req, res) => {
       where.push('dc.created_by_user_id = ?');
       params.push(Number(req.query.createdBy));
     }
+    const withStock = await dcStockReady();
+    if (withStock && req.query.companyName) {
+      where.push('lower(btrim(dc.customer_name)) = lower(btrim(?))');
+      params.push(String(req.query.companyName).slice(0, 200));
+    }
     const rows = await db
       .prepare(
         `SELECT dc.id, dc.number, dc.date, dc.challan_type, dc.customer_name, dc.quotation_id, dc.quotation_number,
                 dc.created_by_user_id, u.username AS created_by_username,
                 (SELECT string_agg(COALESCE(i.part_no, i.description) || ' × ' || trim(to_char(i.qty, 'FM999999990.###')), ', ' ORDER BY i.line_no)
                    FROM delivery_challan_item i WHERE i.delivery_challan_id = dc.id) AS items_summary
+                ${withStock
+                  ? `, dc.warehouse_id, dc.expected_return_date, dc.stock_tracked,
+                     (SELECT COALESCE(SUM(i.qty), 0)::float8 FROM delivery_challan_item i WHERE i.delivery_challan_id = dc.id) AS total_qty,
+                     (SELECT COALESCE(SUM(i.returned_qty), 0)::float8 FROM delivery_challan_item i WHERE i.delivery_challan_id = dc.id) AS returned_qty`
+                  : ''}
          FROM delivery_challan dc
          LEFT JOIN quotation q ON q.id = dc.quotation_id
          LEFT JOIN app_user u ON u.id = dc.created_by_user_id
@@ -159,7 +258,7 @@ router.get('/', async (req, res) => {
          ORDER BY dc.id DESC`
       )
       .all(...params);
-    res.json(rows);
+    res.json(withStock ? rows.map((r) => ({ ...r, return_status: returnStatus(r, [{ qty: r.total_qty, returned_qty: r.returned_qty }]) })) : rows);
   } catch (err) {
     sendRouteError(res, err, 500, 'Unable to load delivery challans. Please try again.');
   }
@@ -195,6 +294,110 @@ router.get('/from-quotation/:quotationId', async (req, res) => {
   }
 });
 
+// POST /api/delivery-challans/stock-check { warehouse_id, part_nos: [], quotation_id? } — for the form: per part number,
+// the catalogue product, what the warehouse has available, and (with a quotation) what that order already took out (so a
+// challan after an invoice shows that those goods already left).
+router.post('/stock-check', async (req, res) => {
+  try {
+    if (!(await dcStockReady())) return res.json({ available: false, items: [] });
+    const parts = [...new Set((Array.isArray(req.body?.part_nos) ? req.body.part_nos : []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 200);
+    const wid = Number(req.body?.warehouse_id) || null;
+    const products = parts.length
+      ? await db.prepare(`SELECT id, part_no FROM product WHERE UPPER(part_no) = ANY(?::text[])`).all(`{${parts.map((p) => `"${p.toUpperCase().replace(/["\\]/g, '')}"`).join(',')}}`)
+      : [];
+    const byPart = new Map(products.map((p) => [String(p.part_no).toUpperCase(), Number(p.id)]));
+    const stock = new Map();
+    if (wid && products.length) {
+      const rows = await db
+        .prepare(`SELECT product_id, (on_hand_quantity - reserved_quantity)::float8 AS available FROM inventory_stock WHERE warehouse_id = ? AND product_id = ANY(?::int[])`)
+        .all(wid, `{${products.map((p) => p.id).join(',')}}`);
+      for (const r of rows) stock.set(Number(r.product_id), Number(r.available));
+    }
+    let out = new Map();
+    const qid = Number(req.body?.quotation_id);
+    if (Number.isInteger(qid) && qid > 0 && (await visibleQuotation(req, qid))) out = await quotationStockOut(qid);
+    res.json({
+      available: true,
+      items: parts.map((p) => {
+        const pid = byPart.get(p.toUpperCase()) || null;
+        return { part_no: p, product_id: pid, in_stock: pid ? stock.get(pid) ?? 0 : null, already_out: pid ? out.get(pid) || 0 : 0 };
+      }),
+    });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to check the stock. Please try again.');
+  }
+});
+
+// GET /api/delivery-challans/returnables-due?days=3 — returnable challans still out whose return date is within `days`
+// days or already past (the "Items to get back" reminder), the most overdue first.
+router.get('/returnables-due', async (req, res) => {
+  try {
+    if (!(await dcStockReady())) return res.json({ available: false, challans: [] });
+    const days = Math.min(60, Math.max(0, Number(req.query.days ?? 3) || 0));
+    const v = visibleSql(req);
+    const rows = await db
+      .prepare(
+        `SELECT dc.id, dc.number, dc.date, dc.customer_name, dc.quotation_id, dc.quotation_number, dc.expected_return_date, dc.challan_type,
+                SUM(i.qty)::float8 AS total, SUM(COALESCE(i.returned_qty, 0))::float8 AS returned,
+                string_agg(COALESCE(i.part_no, i.description) || ' × ' || trim(to_char(i.qty - COALESCE(i.returned_qty, 0), 'FM999999990.###')), ', ' ORDER BY i.line_no)
+                  FILTER (WHERE i.qty - COALESCE(i.returned_qty, 0) > 0) AS items_out
+           FROM delivery_challan dc
+           JOIN delivery_challan_item i ON i.delivery_challan_id = dc.id
+           LEFT JOIN quotation q ON q.id = dc.quotation_id
+          WHERE ${v.sql} AND dc.challan_type = 'returnable' AND dc.expected_return_date IS NOT NULL
+            AND dc.expected_return_date <= (CURRENT_DATE + (? || ' days')::interval)
+          GROUP BY dc.id
+         HAVING SUM(i.qty - COALESCE(i.returned_qty, 0)) > 0
+          ORDER BY dc.expected_return_date ASC, dc.id ASC`
+      )
+      .all(...v.params, String(days));
+    res.json({ available: true, challans: rows.map((r) => ({ ...r, return_status: returnStatus(r, [{ qty: r.total, returned_qty: r.returned }]) })) });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to load the returnable challans. Please try again.');
+  }
+});
+
+// POST /api/delivery-challans/:id/return — goods that came back on a returnable challan: { items: [{ id, qty }] }.
+// The quantities are added to each line's returned quantity and put back into the challan's warehouse.
+router.post('/:id/return', async (req, res) => {
+  try {
+    if (!(await dcStockReady())) return res.status(503).json({ error: 'Returns need a database update (migration 024) that has not been applied yet.', code: 'MIGRATION_REQUIRED' });
+    const dc = await findChallan(req, req.params.id);
+    if (!dc) return res.status(404).json({ error: 'Delivery challan not found' });
+    if (dc.challan_type !== 'returnable') return res.status(400).json({ error: 'Only a returnable challan can have goods coming back.' });
+    const asked = Array.isArray(req.body?.items) ? req.body.items : [];
+    const lines = [];
+    for (const a of asked) {
+      const line = dc.items.find((it) => Number(it.id) === Number(a?.id));
+      const qty = Number(a?.qty);
+      if (!line) return res.status(400).json({ error: 'One of the lines does not belong to this challan.' });
+      if (!Number.isFinite(qty) || qty < 0) return res.status(400).json({ error: 'Enter a quantity of 0 or more.' });
+      if (qty === 0) continue;
+      const open = Number(line.qty) - Number(line.returned_qty || 0);
+      if (qty > open + 1e-9) return res.status(400).json({ error: `${line.part_no || line.description}: only ${open} still out on this challan.` });
+      lines.push({ id: line.id, qty });
+    }
+    if (!lines.length) return res.status(400).json({ error: 'Enter how many came back for at least one line.' });
+    const userId = await resolveUserId(req.user);
+    await db.transaction(async () => {
+      for (const l of lines) await db.prepare(`UPDATE delivery_challan_item SET returned_qty = COALESCE(returned_qty, 0) + ? WHERE id = ?`).run(l.qty, l.id);
+      await db.prepare(`UPDATE delivery_challan SET updated_at = NOW() WHERE id = ?`).run(dc.id);
+      if (dc.stock_tracked) {
+        await applyOrderStock(dcScope(dc), {
+          warehouseId: dc.warehouse_id,
+          ref: { type: REF.DC, id: dc.id },
+          backRef: { type: REF.DC_RETURN, id: dc.id },
+          reason: `Returned on DC ${dc.number}`,
+          userId,
+        });
+      }
+    });
+    res.json(await findChallan(req, dc.id));
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to record the return. Please try again.');
+  }
+});
+
 router.get('/:id', async (req, res) => {
   try {
     const dc = await findChallan(req, req.params.id);
@@ -221,18 +424,43 @@ router.get('/:id/pdf', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const c = await readChallan(req, req.body, null);
+    const withStock = await dcStockReady();
+    const userId = withStock ? await resolveUserId(req.user) : null;
     const id = await db.transaction(async () => {
       const number = await nextChallanNumber(c.date);
-      const info = await db
-        .prepare(
-          `INSERT INTO delivery_challan (number, date, challan_type, invoice_no, quotation_id, quotation_number, customer_name,
-             customer_address, attention, phone, order_date, work_order_no, job, remarks, created_by_user_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-        )
-        .run(number, c.date, c.challanType, c.invoiceNo, c.quotationId, c.quotationNumber, c.customerName,
-          c.customerAddress, c.attention, c.phone, c.orderDate, c.workOrderNo, c.job, c.remarks, req.user.id);
-      await saveItems(info.lastInsertRowid, c.items);
-      return info.lastInsertRowid;
+      const info = withStock
+        ? await db
+            .prepare(
+              `INSERT INTO delivery_challan (number, date, challan_type, invoice_no, quotation_id, quotation_number, customer_name,
+                 customer_address, attention, phone, order_date, work_order_no, job, remarks, created_by_user_id,
+                 warehouse_id, expected_return_date, stock_tracked)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE) RETURNING id`
+            )
+            .run(number, c.date, c.challanType, c.invoiceNo, c.quotationId, c.quotationNumber, c.customerName,
+              c.customerAddress, c.attention, c.phone, c.orderDate, c.workOrderNo, c.job, c.remarks, req.user.id,
+              c.warehouseId, c.expectedReturnDate)
+        : await db
+            .prepare(
+              `INSERT INTO delivery_challan (number, date, challan_type, invoice_no, quotation_id, quotation_number, customer_name,
+                 customer_address, attention, phone, order_date, work_order_no, job, remarks, created_by_user_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+            )
+            .run(number, c.date, c.challanType, c.invoiceNo, c.quotationId, c.quotationNumber, c.customerName,
+              c.customerAddress, c.attention, c.phone, c.orderDate, c.workOrderNo, c.job, c.remarks, req.user.id);
+      const newId = info.lastInsertRowid;
+      await saveItems(newId, c.items);
+      // The goods leave the warehouse with the challan (all or nothing: a shortage undoes the challan too).
+      if (withStock) {
+        await applyOrderStock(dcScope({ id: newId, quotation_id: c.quotationId }), {
+          warehouseId: c.warehouseId,
+          ref: { type: REF.DC, id: newId },
+          backRef: { type: REF.DC_REMOVED, id: newId },
+          reason: `DC ${number}`,
+          userId,
+          occurredOn: c.date <= todayIso() ? c.date : undefined,
+        });
+      }
+      return newId;
     });
     res.status(201).json(await findChallan(req, id));
   } catch (err) {
@@ -245,6 +473,15 @@ router.put('/:id', async (req, res) => {
     const existing = await findChallan(req, req.params.id);
     if (!existing) return res.status(404).json({ error: 'Delivery challan not found' });
     const c = await readChallan(req, req.body, existing);
+    const withStock = await dcStockReady();
+    // Once goods have come back, the lines stay as they are (the returns belong to them).
+    const returned = (existing.items || []).some((it) => Number(it.returned_qty) > 0);
+    if (returned) {
+      const same = (a, b) => a.length === b.length && a.every((x, i) => String(x.part_no || '') === String(b[i].part_no || '') && Number(x.qty) === Number(b[i].qty));
+      if (!same(existing.items, c.items)) return res.status(400).json({ error: 'Some goods on this challan have already come back, so its items cannot be changed.' });
+      if (c.challanType !== 'returnable') return res.status(400).json({ error: 'Goods have already come back on this challan, so it stays returnable.' });
+    }
+    const userId = withStock ? await resolveUserId(req.user) : null;
     await db.transaction(async () => {
       await db
         .prepare(
@@ -254,7 +491,22 @@ router.put('/:id', async (req, res) => {
         )
         .run(c.date, c.challanType, c.invoiceNo, c.customerName, c.customerAddress, c.attention, c.phone,
           c.orderDate, c.workOrderNo, c.job, c.remarks, existing.id);
-      await saveItems(existing.id, c.items);
+      if (withStock) {
+        await db.prepare(`UPDATE delivery_challan SET expected_return_date = ? WHERE id = ?`).run(c.expectedReturnDate, existing.id);
+      }
+      if (!returned) await saveItems(existing.id, c.items);
+      // A challan that had no stock items before can get its warehouse now.
+      if (withStock && !existing.warehouse_id && c.warehouseId) await db.prepare(`UPDATE delivery_challan SET warehouse_id = ? WHERE id = ?`).run(c.warehouseId, existing.id);
+      // A challan that took stock out moves the difference (more out, or the extra put back).
+      if (withStock && existing.stock_tracked) {
+        await applyOrderStock(dcScope(existing), {
+          warehouseId: existing.warehouse_id || c.warehouseId,
+          ref: { type: REF.DC, id: existing.id },
+          backRef: { type: REF.DC_REMOVED, id: existing.id },
+          reason: `DC ${existing.number} changed`,
+          userId,
+        });
+      }
     });
     res.json(await findChallan(req, existing.id));
   } catch (err) {
@@ -270,9 +522,9 @@ router.delete('/:id', async (req, res) => {
     if (!isAdmin(req) && existing.created_by_user_id !== req.user.id) {
       return res.status(403).json({ error: 'You do not have permission to delete this delivery challan.' });
     }
+    const userId = (await dcStockReady()) ? await resolveUserId(req.user) : null;
     await db.transaction(async () => {
-      await db.prepare('DELETE FROM delivery_challan_item WHERE delivery_challan_id = ?').run(existing.id);
-      await db.prepare('DELETE FROM delivery_challan WHERE id = ?').run(existing.id);
+      await removeChallan(existing, userId);
     });
     res.json({ success: true, id: existing.id });
   } catch (err) {
@@ -293,12 +545,12 @@ router.post('/bulk-delete', async (req, res) => {
     }
 
     let deletedCount = 0;
+    const userId = (await dcStockReady()) ? await resolveUserId(req.user) : null;
     await db.transaction(async () => {
       for (const id of cleanIds) {
         const dc = await findChallan(req, id);
         if (dc && (isAdmin(req) || dc.created_by_user_id === req.user.id)) {
-          await db.prepare('DELETE FROM delivery_challan_item WHERE delivery_challan_id = ?').run(id);
-          await db.prepare('DELETE FROM delivery_challan WHERE id = ?').run(id);
+          await removeChallan(dc, userId);
           deletedCount++;
         }
       }

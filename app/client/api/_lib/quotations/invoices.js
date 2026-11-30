@@ -9,6 +9,7 @@ import { sendRouteError } from '../http/errors.js';
 import { poReceivedReady } from './poReceived.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { recordStockOut, recordStockIn } from '../inventory/service.js';
+import { dcStockReady, applyOrderStock, previewInvoiceStock, shareOverLines, sentNotInvoiced } from '../stock/orderStock.js';
 import { todayIST } from '../inventory/movementReport.js';
 import { SerialError, serialsReady, trackedProducts, planInvoiceSerials, assignInvoiceSerials, releaseInvoiceSerials, serialsInStock } from '../inventory/serials.js';
 
@@ -25,6 +26,14 @@ export async function invoicesReady() {
   if (ready) return true;
   ready = (await missingColumns(INVOICE_COLUMNS)).length === 0;
   return ready;
+}
+
+let poLinkReady = false;
+/** True once migration 021 is applied: an invoice can be tied to the customer PO it is against. */
+export async function invoicePoReady() {
+  if (poLinkReady) return true;
+  poLinkReady = (await missingColumns({ quotation_invoice: ['quotation_po_id'] })).length === 0;
+  return poLinkReady;
 }
 
 export class InvoiceRequestError extends Error {
@@ -53,7 +62,7 @@ export function addDays(isoDate, days) {
 /**
  * Validates an invoice request. `validItemIds` are the ids of the quotation's own lines; `dueDays` is the quotation's
  * payment due days, used when no payment due date is given. Returns
- * { invoice_number, invoice_date, payment_due_date, notes, warehouse_id (or null), items: [{ quotation_item_id, qty }] } or throws.
+ * { invoice_number, invoice_date, payment_due_date, notes, warehouse_id (or null), quotation_po_id (or null), items: [{ quotation_item_id, qty }] } or throws.
  */
 export function parseInvoiceRequest(body, validItemIds, { dueDays = 30, today = new Date().toISOString().slice(0, 10) } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new InvoiceRequestError('Invalid request');
@@ -91,6 +100,12 @@ export function parseInvoiceRequest(body, validItemIds, { dueDays = 30, today = 
     if (!Number.isInteger(warehouseId) || warehouseId <= 0) throw new InvoiceRequestError('Choose a valid warehouse');
   }
 
+  let poId = null;
+  if (body.quotation_po_id !== undefined && body.quotation_po_id !== null && body.quotation_po_id !== '') {
+    poId = Number(body.quotation_po_id);
+    if (!Number.isInteger(poId) || poId <= 0) throw new InvoiceRequestError('Choose a valid PO');
+  }
+
   if (!Array.isArray(body.items) || body.items.length === 0) throw new InvoiceRequestError('Select at least one item on this invoice');
   if (body.items.length > 500) throw new InvoiceRequestError('Too many items');
   const seen = new Set();
@@ -104,7 +119,7 @@ export function parseInvoiceRequest(body, validItemIds, { dueDays = 30, today = 
     if (qty > 1e7) throw new InvoiceRequestError('A quantity is too large');
     return { quotation_item_id: id, qty };
   });
-  return { invoice_number: number, invoice_date: invoiceDate, payment_due_date: dueDate, notes, warehouse_id: warehouseId, items };
+  return { invoice_number: number, invoice_date: invoiceDate, payment_due_date: dueDate, notes, warehouse_id: warehouseId, quotation_po_id: poId, items };
 }
 
 /**
@@ -117,6 +132,21 @@ export function overInvoiced(items, { ordered, quoted, invoiced }) {
     const id = it.quotation_item_id;
     const limit = ordered.size ? ordered.get(id) || 0 : quoted.get(id) || 0;
     const already = invoiced.get(id) || 0;
+    if (already + it.qty > limit + 1e-9) return { quotation_item_id: id, limit, already, left: Math.max(0, limit - already) };
+  }
+  return null;
+}
+
+/**
+ * The most that can still be invoiced against one PO, per quotation item: what that PO ordered minus what earlier
+ * invoices against the same PO billed. A customer who reuses the PO for a later order gets more quantity added to it.
+ * poOrdered / poInvoiced: Map quotation_item_id -> qty. Returns the first item that would go over, or null.
+ */
+export function overPo(items, { poOrdered, poInvoiced }) {
+  for (const it of items) {
+    const id = it.quotation_item_id;
+    const limit = poOrdered.get(id) || 0;
+    const already = poInvoiced.get(id) || 0;
     if (already + it.qty > limit + 1e-9) return { quotation_item_id: id, limit, already, left: Math.max(0, limit - already) };
   }
   return null;
@@ -183,10 +213,13 @@ export async function listInvoices(req, res) {
     if (!isId(req.params.id)) return res.status(400).json({ error: 'Invalid quotation id' });
     const id = Number(req.params.id);
     if (!(await db.prepare(`SELECT id FROM quotation WHERE id = ?`).get(id))) return res.status(404).json({ error: 'Quotation not found' });
+    const withPo = await invoicePoReady();
     const invoices = await db
       .prepare(
         `SELECT i.id, i.invoice_number, i.invoice_date, i.payment_due_date, i.notes, i.created_at, u.username AS created_by_username
+                ${withPo ? ', i.quotation_po_id, po.po_number' : ''}
          FROM quotation_invoice i LEFT JOIN app_user u ON u.id = i.created_by_user_id
+         ${withPo ? 'LEFT JOIN quotation_po po ON po.id = i.quotation_po_id' : ''}
          WHERE i.quotation_id = ? ORDER BY i.invoice_date, i.id`
       )
       .all(id);
@@ -206,8 +239,10 @@ export async function listInvoices(req, res) {
       try {
         moves = await db
           .prepare(
-            `SELECT m.reference_id, m.product_id, m.quantity::float8 AS qty, w.name AS warehouse_name, p.part_no
+            `SELECT m.reference_id, m.product_id, m.quantity::float8 AS qty, w.name AS warehouse_name, p.part_no,
+                    COALESCE(s.on_hand_quantity - s.reserved_quantity, 0)::float8 AS in_stock_now
                FROM inventory_movement m JOIN warehouse w ON w.id = m.warehouse_id JOIN product p ON p.id = m.product_id
+               LEFT JOIN inventory_stock s ON s.warehouse_id = m.warehouse_id AND s.product_id = m.product_id
               WHERE m.reference_type = ? AND m.reference_id = ANY(?::text[]) ORDER BY m.id`
           )
           .all(INVOICE_STOCK_REF, `{${invoices.map((i) => i.id).join(',')}}`);
@@ -219,8 +254,8 @@ export async function listInvoices(req, res) {
       quoted_items: quotedCount,
       invoices: invoices.map((inv) => {
         const mine = items.filter((i) => i.quotation_invoice_id === inv.id);
-        const stock = moves.filter((m) => String(m.reference_id) === String(inv.id)).map((m) => ({ product_id: m.product_id, part_no: m.part_no, qty: m.qty, warehouse_name: m.warehouse_name }));
-        return { ...inv, invoiced_items: mine.length, items: mine, stock_movements: stock };
+        const stock = moves.filter((m) => String(m.reference_id) === String(inv.id)).map((m) => ({ product_id: m.product_id, part_no: m.part_no, qty: m.qty, warehouse_name: m.warehouse_name, in_stock_now: Number(m.in_stock_now) }));
+        return { ...inv, quotation_po_id: inv.quotation_po_id ?? null, po_number: inv.po_number ?? null, invoiced_items: mine.length, items: mine, stock_movements: stock };
       }),
     });
   } catch (err) {
@@ -251,6 +286,30 @@ export async function createInvoice(req, res) {
       : new Map();
     const quoted = new Map(lines.map((l) => [Number(l.id), Number(l.qty)]));
     const invoiced = sumBy(await db.prepare(`SELECT ii.quotation_item_id, ii.qty FROM quotation_invoice_item ii JOIN quotation_invoice i ON i.id = ii.quotation_invoice_id WHERE i.quotation_id = ?`).all(id));
+    // Against which PO (migration 021): when the quotation has POs received, the invoice names one, and bills at most
+    // what that PO still has open. With a single PO it is used without asking.
+    const linkPo = ordered.size > 0 && (await invoicePoReady());
+    let po = null;
+    if (linkPo) {
+      const pos = await db.prepare(`SELECT id, po_number FROM quotation_po WHERE quotation_id = ? ORDER BY po_date, id`).all(id);
+      if (parsed.quotation_po_id) po = pos.find((p) => Number(p.id) === parsed.quotation_po_id) || null;
+      else if (pos.length === 1) po = pos[0];
+      if (!po) return res.status(400).json({ error: parsed.quotation_po_id ? 'That PO does not belong to this quotation.' : 'Choose the PO this invoice is against.' });
+      const poOrdered = sumBy(await db.prepare(`SELECT quotation_item_id, qty FROM quotation_po_item WHERE quotation_po_id = ?`).all(po.id));
+      const poInvoiced = sumBy(await db.prepare(`SELECT ii.quotation_item_id, ii.qty FROM quotation_invoice_item ii JOIN quotation_invoice i ON i.id = ii.quotation_invoice_id WHERE i.quotation_po_id = ?`).all(po.id));
+      const overOnPo = overPo(parsed.items, { poOrdered, poInvoiced });
+      if (overOnPo) {
+        const line = await db.prepare(`SELECT part_no, description FROM quotation_item WHERE id = ?`).get(overOnPo.quotation_item_id);
+        const what = line?.part_no || line?.description || 'An item';
+        return res.status(400).json({
+          error: overOnPo.limit === 0
+            ? `${what} is not on PO ${po.po_number}. Add it to that PO first, or choose another PO.`
+            : `${what}: only ${fmtQty(overOnPo.left)} left on PO ${po.po_number} (ordered ${fmtQty(overOnPo.limit)}, already invoiced ${fmtQty(overOnPo.already)}).`,
+        });
+      }
+    }
+
+    // And never more than the quotation as a whole still has open (older invoices are not tied to a PO).
     const over = overInvoiced(parsed.items, { ordered, quoted, invoiced });
     if (over) {
       const line = await db.prepare(`SELECT part_no, description FROM quotation_item WHERE id = ?`).get(over.quotation_item_id);
@@ -262,7 +321,16 @@ export async function createInvoice(req, res) {
     const productOf = new Map(
       (await db.prepare(`SELECT qi.id, qi.product_id FROM quotation_item qi JOIN product p ON p.id = qi.product_id WHERE qi.quotation_id = ?`).all(id)).map((r) => [Number(r.id), Number(r.product_id)])
     );
-    const plan = planDeduction(parsed.items, productOf);
+    let plan = planDeduction(parsed.items, productOf);
+    // Migration 024: the goods leave once for the whole order. A delivery challan (or a sale report) that already sent
+    // them means this invoice takes out only the rest (often nothing).
+    const orderRule = await dcStockReady();
+    const billed = plan.deduct; // every stock line on this invoice, whether or not it still has to leave
+    if (orderRule && plan.deduct.length) {
+      const byProduct = new Map();
+      for (const d of plan.deduct) byProduct.set(d.product_id, (byProduct.get(d.product_id) || 0) + d.qty);
+      plan = { ...plan, deduct: shareOverLines(plan.deduct, await previewInvoiceStock(id, byProduct)) };
+    }
     let warehouse = null;
     if (plan.deduct.length) {
       warehouse = await resolveWarehouse(parsed.warehouse_id);
@@ -277,13 +345,14 @@ export async function createInvoice(req, res) {
 
     // Serial numbers: a product that is tracked by serial number (Mettler instruments) needs one picked serial number per unit.
     let serialPlan = [];
-    if (plan.deduct.length) {
-      const tracked = await trackedProducts([...new Set(plan.deduct.map((d) => d.product_id))]);
+    // Serial numbers are recorded on the invoice (a delivery challan does not record them), so every billed unit needs one.
+    if (billed.length) {
+      const tracked = await trackedProducts([...new Set(billed.map((d) => d.product_id))]);
       if (tracked.size) { // tracked: product id -> serial-numbered units in stock
         const labels = new Map((await db.prepare(`SELECT id, part_no FROM quotation_item WHERE quotation_id = ?`).all(id)).map((r) => [Number(r.id), r.part_no]));
         try {
           serialPlan = planInvoiceSerials(
-            plan.deduct.map((d) => ({ quotation_item_id: d.quotation_item_id, product_id: d.product_id, qty: d.qty, label: labels.get(d.quotation_item_id) })),
+            billed.map((d) => ({ quotation_item_id: d.quotation_item_id, product_id: d.product_id, qty: d.qty, label: labels.get(d.quotation_item_id) })),
             req.body?.serials,
             tracked
           );
@@ -297,14 +366,29 @@ export async function createInvoice(req, res) {
     let invoiceId;
     try {
       invoiceId = await db.transaction(async () => {
-        const info = await db
-          .prepare(`INSERT INTO quotation_invoice (quotation_id, invoice_number, invoice_date, payment_due_date, notes, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`)
-          .run(id, parsed.invoice_number, parsed.invoice_date, parsed.payment_due_date, parsed.notes, req.user?.id ?? null);
+        const info = po
+          ? await db
+              .prepare(`INSERT INTO quotation_invoice (quotation_id, invoice_number, invoice_date, payment_due_date, notes, created_by_user_id, quotation_po_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+              .run(id, parsed.invoice_number, parsed.invoice_date, parsed.payment_due_date, parsed.notes, req.user?.id ?? null, po.id)
+          : await db
+              .prepare(`INSERT INTO quotation_invoice (quotation_id, invoice_number, invoice_date, payment_due_date, notes, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`)
+              .run(id, parsed.invoice_number, parsed.invoice_date, parsed.payment_due_date, parsed.notes, req.user?.id ?? null);
         const newId = info.lastInsertRowid;
         const insertItem = db.prepare(`INSERT INTO quotation_invoice_item (quotation_invoice_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(newId, it.quotation_item_id, it.qty);
         // All or nothing: if a stock out fails, the invoice is not saved either.
-        for (const d of plan.deduct) {
+        if (orderRule) {
+          await db.prepare(`UPDATE quotation_invoice SET stock_tracked = TRUE WHERE id = ?`).run(newId);
+          await applyOrderStock({ quotationId: id }, {
+            warehouseId: warehouse?.id,
+            ref: { type: INVOICE_STOCK_REF, id: newId },
+            backRef: { type: INVOICE_VOID_REF, id: newId },
+            reason: `Invoice ${parsed.invoice_number}`,
+            userId: stockUserId,
+            occurredOn: parsed.invoice_date <= todayIST() ? parsed.invoice_date : undefined,
+          });
+        }
+        for (const d of orderRule ? [] : plan.deduct) {
           await recordStockOut({
             warehouseId: warehouse.id,
             productId: d.product_id,
@@ -328,6 +412,8 @@ export async function createInvoice(req, res) {
     res.status(201).json({
       id: invoiceId,
       invoice_number: parsed.invoice_number,
+      quotation_po_id: po ? Number(po.id) : null,
+      po_number: po?.po_number ?? null,
       payment_due_date: parsed.payment_due_date,
       invoiced_items: parsed.items.length,
       stock: { warehouse: warehouse?.name || null, deducted: plan.deduct.length, untracked: plan.untracked.length },
@@ -370,10 +456,27 @@ export async function restoreInvoiceStock(invoices, userId, why = 'removed') {
 export async function deleteInvoice(req, res) {
   try {
     if (!isId(req.params.id) || !isId(req.params.invoiceId)) return res.status(400).json({ error: 'Invalid id' });
-    const inv = await db.prepare(`SELECT id, invoice_number FROM quotation_invoice WHERE id = ? AND quotation_id = ?`).get(Number(req.params.invoiceId), Number(req.params.id));
+    const orderRule = await dcStockReady();
+    const inv = await db
+      .prepare(`SELECT id, invoice_number${orderRule ? ', stock_tracked' : ''} FROM quotation_invoice WHERE id = ? AND quotation_id = ?`)
+      .get(Number(req.params.invoiceId), Number(req.params.id));
     if (!inv) return res.status(404).json({ error: 'Invoice not found' });
     const userId = await resolveUserId(req.user);
     await db.transaction(async () => {
+      if (orderRule && inv.stock_tracked) {
+        // Migration 024: the order keeps what its other papers (a delivery challan, a sale report) still need out;
+        // only the rest comes back.
+        await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
+        await applyOrderStock({ quotationId: Number(req.params.id) }, {
+          ref: { type: INVOICE_STOCK_REF, id: inv.id },
+          backRef: { type: INVOICE_VOID_REF, id: inv.id },
+          reason: `Invoice ${inv.invoice_number} removed`,
+          userId,
+          extra: { inv: [inv.id] },
+        });
+        await releaseInvoiceSerials([inv.id]);
+        return;
+      }
       await restoreInvoiceStock([inv], userId, 'removed');
       await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
     });
@@ -404,12 +507,23 @@ export async function invoiceStock(req, res) {
     const productRows = (await serialsReady()) ? await db.prepare(`SELECT id, product_id FROM quotation_item WHERE quotation_id = ? AND product_id IS NOT NULL`).all(Number(req.params.id)) : [];
     const serials = await serialsInStock([...new Set(productRows.map((r) => Number(r.product_id)))], warehouse?.id ?? null);
     const productOfLine = new Map(productRows.map((r) => [Number(r.id), Number(r.product_id)]));
+    // Migration 024: units a challan or sale report already sent for this quotation need no stock again.
+    const sentLeft = new Map();
+    if (await dcStockReady()) {
+      const sent = await sentNotInvoiced(Number(req.params.id));
+      if (sent.size) {
+        const lineRows = await db.prepare(`SELECT id, product_id, qty FROM quotation_item WHERE quotation_id = ? AND product_id IS NOT NULL ORDER BY id`).all(Number(req.params.id));
+        const asLines = lineRows.map((l) => ({ quotation_item_id: Number(l.id), product_id: Number(l.product_id), qty: Number(l.qty) }));
+        for (const l of shareOverLines(asLines, sent)) sentLeft.set(l.quotation_item_id, l.qty);
+      }
+    }
     res.json({
       warehouse,
       items: rows.map((r) => {
         const pid = productOfLine.get(Number(r.quotation_item_id));
         const list = pid ? serials[pid] : undefined;
-        return { quotation_item_id: Number(r.quotation_item_id), tracked: !!r.tracked, on_hand: Number(r.on_hand), available: Number(r.available), ...(list ? { serials: list } : {}) };
+        const sent = sentLeft.get(Number(r.quotation_item_id));
+        return { quotation_item_id: Number(r.quotation_item_id), tracked: !!r.tracked, on_hand: Number(r.on_hand), available: Number(r.available), ...(sent ? { already_sent: sent } : {}), ...(list ? { serials: list } : {}) };
       }),
     });
   } catch (err) {

@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, DeliveryChallan } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
-import { pdfFileName } from '../lib/savePdf';
+import { pdfFileName, showToast } from '../lib/savePdf';
+import { ReturnBadge } from '../components/ReturnBadge';
 
 /** Shown after "Generate delivery challan": the PDF exactly as it will be downloaded. */
 export default function DeliveryChallanPreview() {
@@ -13,6 +14,32 @@ export default function DeliveryChallanPreview() {
   const [dc, setDc] = useState<DeliveryChallan | null>(null);
   const [error, setError] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
+  // "Mark returned": how many of each line came back now.
+  const [back, setBack] = useState<Record<number, string>>({});
+  const [returning, setReturning] = useState(false);
+  const [returnError, setReturnError] = useState('');
+
+  async function markReturned() {
+    if (!dc || returning) return;
+    const items = dc.items
+      .map((it) => ({ id: it.id as number, qty: Number(back[it.id as number] || 0) }))
+      .filter((x) => x.qty > 0);
+    if (!items.length) return setReturnError('Enter how many came back for at least one item.');
+    setReturnError('');
+    setReturning(true);
+    try {
+      const next = await api.deliveryChallans.recordReturn(challanId, items);
+      setDc(next);
+      setBack({});
+      showToast(next.stock_tracked ? 'Return recorded. The goods are back in stock.' : 'Return recorded.');
+    } catch (e) {
+      setReturnError(e instanceof Error ? e.message : 'Could not record the return.');
+    } finally {
+      setReturning(false);
+    }
+  }
+
+  const stillOut = (dc?.items || []).filter((it) => Number(it.qty) - Number(it.returned_qty || 0) > 0);
 
   useEffect(() => {
     api.deliveryChallans.get(challanId).then(setDc).catch((e) => setError(e.message));
@@ -67,6 +94,45 @@ export default function DeliveryChallanPreview() {
       </div>
 
       {error && <div className="ts-warnbox"><span>{error}</span></div>}
+
+      {dc && dc.return_status && (
+        <section className="ts-card ts-white flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <b>Return of goods</b>
+            <ReturnBadge status={dc.return_status} />
+            {dc.warehouse_name && <span className="ts-muted text-[12.5px]">Goes back into {dc.warehouse_name}</span>}
+          </div>
+          {stillOut.length === 0 ? (
+            <p className="ts-muted text-[13px] m-0">Everything on this challan has come back.</p>
+          ) : (
+            <>
+              <div className="flex flex-col gap-2">
+                {stillOut.map((it) => {
+                  const open = Number(it.qty) - Number(it.returned_qty || 0);
+                  return (
+                    <label key={it.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-line2 px-3 py-2 text-[13px]">
+                      <span className="flex-1 min-w-0"><b>{it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
+                        <small className="block text-[11.5px] text-subtle">Sent {it.qty}{it.returned_qty ? ` · returned ${it.returned_qty}` : ''} · still out {open}</small>
+                      </span>
+                      <span className="shrink-0" style={{ width: 96 }}>
+                        <input type="number" min="0" max={open} step="any" className="ts-fi !py-1.5" placeholder="0" aria-label={`Returned quantity of ${it.part_no || it.description}`}
+                          value={back[it.id as number] || ''} onChange={(e) => setBack((b) => ({ ...b, [it.id as number]: e.target.value }))} />
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {returnError && <p className="text-[13px] text-bad m-0">{returnError}</p>}
+              <div className="flex flex-wrap gap-2 justify-end">
+                <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setBack(Object.fromEntries(stillOut.map((it) => [it.id as number, String(Number(it.qty) - Number(it.returned_qty || 0))])))}>
+                  Everything came back
+                </button>
+                <button type="button" className="ts-btn ts-dark ts-xs" disabled={returning} onClick={markReturned}>{returning ? 'Saving…' : 'Mark returned'}</button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       {!error && (
         <div className="ts-card ts-white !p-2">

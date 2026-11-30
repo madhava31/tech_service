@@ -16,6 +16,7 @@ import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
 import { invoicesReady } from '../quotations/invoices.js';
+import { dcStockReady, sentNotInvoiced } from '../stock/orderStock.js';
 
 const r3 = (n) => Math.round(Number(n) * 1000) / 1000;
 
@@ -113,6 +114,20 @@ export async function loadWaitingOrders(query = {}, { userId = null, isAdmin = t
         WHERE ${where.join(' AND ')}`
     )
     .all(...params);
+
+  // Migration 024: goods a delivery challan or sale report already sent are not waiting, even before they are invoiced.
+  if (await dcStockReady()) {
+    const sentBy = new Map();
+    for (const qid of new Set(rows.map((r) => Number(r.quotation_id)))) sentBy.set(qid, await sentNotInvoiced(qid));
+    for (const r of rows) {
+      const left = sentBy.get(Number(r.quotation_id));
+      const have = left?.get(Number(r.product_id)) || 0;
+      if (!have) continue;
+      const use = Math.min(have, Math.max(0, Number(r.ordered) - Number(r.invoiced)));
+      r.invoiced = Number(r.invoiced) + use;
+      left.set(Number(r.product_id), have - use);
+    }
+  }
 
   const productIds = [...new Set(rows.map((r) => Number(r.product_id)))];
   const stock = new Map();

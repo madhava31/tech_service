@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download, FileDown, Loader2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api, AdminUser, DeliveryChallanListRow } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName } from '../lib/savePdf';
 import { useAuth } from '../auth';
 import { fmtDay } from '../components/ds/format';
+import { ReturnBadge } from '../components/ReturnBadge';
 
 const typeLabel = (t: string) => (t === 'returnable' ? 'Returnable' : 'Non returnable');
 
@@ -17,6 +18,8 @@ export default function DeliveryChallans() {
   const [error, setError] = useState('');
   const [successToast, setSuccessToast] = useState('');
   const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [dueOnly, setDueOnly] = useState(searchParams.get('due') === '1');
   const [salesPeople, setSalesPeople] = useState<AdminUser[]>([]);
   const [salesPerson, setSalesPerson] = useState('');
 
@@ -89,11 +92,13 @@ export default function DeliveryChallans() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!rows) return [];
-    if (!q) return rows;
-    return rows.filter((r) =>
+    // "Returnable due": returnable challans still out that are due within 3 days or overdue.
+    const base = dueOnly ? rows.filter((r) => r.return_status && r.return_status.state !== 'returned' && (r.return_status.days ?? 99) <= 3) : rows;
+    if (!q) return base;
+    return base.filter((r) =>
       [r.number, r.customer_name, r.quotation_number, r.items_summary].some((v) => (v || '').toLowerCase().includes(q))
     );
-  }, [rows, search]);
+  }, [rows, search, dueOnly]);
 
   const toggleSelectAll = () => {
     if (!filtered.length) return;
@@ -187,6 +192,9 @@ export default function DeliveryChallans() {
               {salesPeople.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
             </select>
           )}
+          <button type="button" className={`ts-btn ts-xs ${dueOnly ? 'ts-dark' : 'ts-ghost'}`} aria-pressed={dueOnly} onClick={() => setDueOnly((v) => !v)}>
+            Returnable due
+          </button>
           <span className="ts-showing ts-muted">Showing {filtered.length} of {rows?.length ?? 0}</span>
         </div>
 
@@ -241,7 +249,10 @@ export default function DeliveryChallans() {
                       <td><Link to={`/delivery-challans/${r.id}/preview`} className="ts-lnk" style={{ color: 'inherit', fontWeight: 500 }}>{r.number}</Link></td>
                       <td className="ts-muted">{fmtDay(r.date)}</td>
                       <td>{r.customer_name}</td>
-                      <td><span className={`ts-st ${r.challan_type === 'returnable' ? 'ts-tone-warn' : ''}`}>{typeLabel(r.challan_type)}</span></td>
+                      <td>
+                        <span className={`ts-st ${r.challan_type === 'returnable' ? 'ts-tone-warn' : ''}`}>{typeLabel(r.challan_type)}</span>
+                        {r.return_status && <div className="mt-1"><ReturnBadge status={r.return_status} /></div>}
+                      </td>
                       <td className="ts-muted font-mono text-[12px]" style={{ maxWidth: 260, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.items_summary || ''}>{r.items_summary || '—'}</td>
                       <td>{r.quotation_id ? <Link to={`/quotations/${r.quotation_id}`} className="ts-lnk">{r.quotation_number}</Link> : <span className="ts-muted">Manual</span>}</td>
                       {isAdmin && <td className="ts-muted">{r.created_by_username || '—'}</td>}
