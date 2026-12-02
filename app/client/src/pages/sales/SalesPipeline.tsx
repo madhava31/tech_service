@@ -566,9 +566,9 @@ export default function SalesPipeline() {
                               {rec.age_days}d old
                             </span>
                             <span
-                              className={`ts-ktag ${rec.stock_status === 'FULLY_AVAILABLE' ? 'ts-ktag-good' : rec.stock_status === 'PARTIAL_STOCK' ? 'ts-ktag-warn' : 'ts-ktag-bad'}`}
+                              className={`ts-ktag ${String(rec.stock_status) === 'IN_STOCK' || rec.stock_status === 'FULLY_AVAILABLE' ? 'ts-ktag-good' : String(rec.stock_status) === 'PARTIALLY_AVAILABLE' || rec.stock_status === 'PARTIAL_STOCK' ? 'ts-ktag-warn' : 'ts-ktag-bad'}`}
                             >
-                              {rec.stock_status.replace('_', ' ').toLowerCase()}
+                              {rec.stock_status.replace(/_/g, ' ').toLowerCase()}
                             </span>
                             {rec.is_high_value && <span className="ts-ktag ts-ktag-ink">High value</span>}
                           </div>
@@ -655,9 +655,9 @@ export default function SalesPipeline() {
                       </td>
                       <td>
                         <span
-                          className={`ts-ktag ${r.stock_status === 'FULLY_AVAILABLE' ? 'ts-ktag-good' : r.stock_status === 'PARTIAL_STOCK' ? 'ts-ktag-warn' : 'ts-ktag-bad'}`}
+                          className={`ts-ktag ${String(r.stock_status) === 'IN_STOCK' || r.stock_status === 'FULLY_AVAILABLE' ? 'ts-ktag-good' : String(r.stock_status) === 'PARTIALLY_AVAILABLE' || r.stock_status === 'PARTIAL_STOCK' ? 'ts-ktag-warn' : 'ts-ktag-bad'}`}
                         >
-                          {r.stock_status.replace('_', ' ')}
+                          {r.stock_status.replace(/_/g, ' ')}
                         </span>
                       </td>
                       <td className="max-w-[180px] truncate" title={r.next_action}>
