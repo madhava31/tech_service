@@ -132,39 +132,60 @@ export async function getGroupedFollowUps() {
   };
 }
 
+// The date range picked on the dashboard (?start=YYYY-MM-DD&end=YYYY-MM-DD). Anything that is not a plain date is ignored,
+// and no dates at all means "all time", as before.
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+function rangeOf(query) {
+  const start = typeof query?.start === 'string' && DAY.test(query.start) ? query.start : null;
+  const end = typeof query?.end === 'string' && DAY.test(query.end) ? query.end : null;
+  return { start, end };
+}
+// SQL and parameters limiting `column` to the range, to be appended to a WHERE clause that already has a condition.
+function rangeAnd(column, { start, end }) {
+  let sql = '';
+  const params = [];
+  if (start) { sql += ` AND ${column} >= ?`; params.push(start); }
+  if (end) { sql += ` AND ${column} <= ?`; params.push(end); }
+  return { sql, params };
+}
+
 router.get('/', async (req, res) => {
   try {
-    const salesTotal = (await db.prepare(`SELECT COALESCE(SUM(total_amount),0) t FROM sales_record WHERE needs_review = 0`).get()).t;
+    const range = rangeOf(req.query);
+    const sale = rangeAnd('sale_date', range);
+    const quote = rangeAnd('q.date', range);
+    const po = rangeAnd('date', range);
+    const salesTotal = (await db.prepare(`SELECT COALESCE(SUM(total_amount),0) t FROM sales_record WHERE needs_review = 0${sale.sql}`).get(...sale.params)).t;
     // PO received: what the customers actually ordered (repeat and partial POs included), not the whole quotation amount.
     const receivedValue = await receivedValueSql('q');
     const quotationTotal = await runWithFallback(
-      async (v) => (await db.prepare(`SELECT COALESCE(SUM(${v}),0) t FROM quotation q WHERE q.status = 'accepted'`).get()).t,
+      async (v) => (await db.prepare(`SELECT COALESCE(SUM(${v}),0) t FROM quotation q WHERE q.status = 'accepted'${quote.sql}`).get(...quote.params)).t,
       receivedValue, 'q.total', 'dashboard'
     );
 
     const monthlyTrend = await db
       .prepare(
         `SELECT substr(sale_date::text,1,7) AS month, SUM(total_amount) AS total
-         FROM sales_record WHERE needs_review = 0 AND sale_date IS NOT NULL
+         FROM sales_record WHERE needs_review = 0 AND sale_date IS NOT NULL${sale.sql}
          GROUP BY month ORDER BY month`
       )
-      .all();
+      .all(...sale.params);
 
     const topCompanies = await db
       .prepare(
         `SELECT company_name, SUM(total_amount) AS total, COUNT(*) AS orders
-         FROM sales_record WHERE needs_review = 0
+         FROM sales_record WHERE needs_review = 0${sale.sql}
          GROUP BY company_name ORDER BY total DESC LIMIT 10`
       )
-      .all();
+      .all(...sale.params);
 
     const topProducts = await db
       .prepare(
         `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount) AS total, SUM(qty) AS qty
-         FROM sales_record WHERE needs_review = 0
+         FROM sales_record WHERE needs_review = 0${sale.sql}
          GROUP BY part_no ORDER BY total DESC LIMIT 10`
       )
-      .all();
+      .all(...sale.params);
 
     // node-postgres returns COUNT(*) as a string (bigint safety) — coerced with Number(...) here,
     // same as every other count in this file (see /attention above), so `counts` actually matches
@@ -173,14 +194,15 @@ router.get('/', async (req, res) => {
     const counts = {
       companies: Number((await db.prepare(`SELECT COUNT(*) c FROM company`).get()).c),
       products: Number((await db.prepare(`SELECT COUNT(*) c FROM product`).get()).c),
-      quotations: Number((await db.prepare(`SELECT COUNT(*) c FROM quotation`).get()).c),
-      purchaseOrders: Number((await db.prepare(`SELECT COUNT(*) c FROM purchase_order`).get()).c),
-      performaInvoices: Number((await db.prepare(`SELECT COUNT(*) c FROM performa_invoice`).get()).c),
+      quotations: Number((await db.prepare(`SELECT COUNT(*) c FROM quotation q WHERE 1=1${quote.sql}`).get(...quote.params)).c),
+      purchaseOrders: Number((await db.prepare(`SELECT COUNT(*) c FROM purchase_order WHERE 1=1${po.sql}`).get(...po.params)).c),
+      performaInvoices: Number((await db.prepare(`SELECT COUNT(*) c FROM performa_invoice WHERE 1=1${po.sql}`).get(...po.params)).c),
       rowsNeedingReview: Number((await db.prepare(`SELECT COUNT(*) c FROM sales_record WHERE needs_review = 1`).get()).c),
     };
 
     res.json({
       historicalRevenue: salesTotal,
+      periodRevenue: salesTotal,
       acceptedQuotationRevenue: quotationTotal,
       monthlyTrend,
       topCompanies,
@@ -490,13 +512,13 @@ export async function getPipeline(start, end) {
   const params = [];
   let where = '';
   if (start && end) {
-    where = ` WHERE date >= ? AND date <= ?`;
+    where = ` WHERE q.date >= ? AND q.date <= ?`;
     params.push(start, end);
   } else if (start) {
-    where = ` WHERE date >= ?`;
+    where = ` WHERE q.date >= ?`;
     params.push(start);
   } else if (end) {
-    where = ` WHERE date <= ?`;
+    where = ` WHERE q.date <= ?`;
     params.push(end);
   }
   const rows = await runWithFallback(
@@ -520,8 +542,9 @@ export async function getPipeline(start, end) {
   const accepted = stages.find((s) => s.key === 'accepted') || { count: 0, value: 0 };
   const acceptedRate = totalValue > 0 ? Math.round((accepted.value / totalValue) * 100) : (totalOpportunities > 0 ? Math.round((accepted.count / totalOpportunities) * 100) : 0);
 
-  const poCountRow = await db.prepare(`SELECT COUNT(*) AS c FROM purchase_order`).get();
-  const piCountRow = await db.prepare(`SELECT COUNT(*) AS c FROM performa_invoice`).get();
+  const docRange = rangeAnd('date', { start, end });
+  const poCountRow = await db.prepare(`SELECT COUNT(*) AS c FROM purchase_order WHERE 1=1${docRange.sql}`).get(...docRange.params);
+  const piCountRow = await db.prepare(`SELECT COUNT(*) AS c FROM performa_invoice WHERE 1=1${docRange.sql}`).get(...docRange.params);
 
   return {
     stages,
@@ -542,7 +565,8 @@ export async function getPipeline(start, end) {
 
 router.get('/pipeline', async (req, res) => {
   try {
-    res.json(await getPipeline());
+    const { start, end } = rangeOf(req.query);
+    res.json(await getPipeline(start, end));
   } catch (err) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
   }
