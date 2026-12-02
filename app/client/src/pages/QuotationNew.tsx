@@ -2,7 +2,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, PlusIcon, 
 import { CountUp } from '../components/ds/CountUp';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { api, Company, CompanyContact, Product, QuotationItem, QuotationTerm, SalesEngineer, Firm } from '../api';
+import { api, Branch, Company, CompanyContact, Product, QuotationItem, QuotationTerm, SalesEngineer, Firm } from '../api';
 import { ADVANCE_PRESETS, QuotationContactPayment, type NewContactDraft } from '../components/QuotationContactPayment';
 import SearchableSelect from '../components/SearchableSelect';
 import { SalesTeamEditor, type TeamMember } from '../components/SalesTeamEditor';
@@ -52,6 +52,7 @@ export default function QuotationNew() {
   const [products, setProducts] = useState<Product[]>([]);
   const [engineers, setEngineers] = useState<SalesEngineer[]>([]);
   const [firms, setFirms] = useState<Firm[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
 
   const [companyId, setCompanyId] = useState<number | ''>('');
   const [salesEngineerId, setSalesEngineerId] = useState<number | ''>('');
@@ -168,17 +169,23 @@ export default function QuotationNew() {
     api.products.list().then(setProducts);
     api.engineers.list(true).then(setEngineers);
 
-    api.firms.list().then((fList) => {
+    Promise.all([api.firms.list(), api.firms.branches().catch(() => [] as Branch[])]).then(([fList, bList]) => {
       setFirms(fList);
+      setBranches(bList);
       if (fList.length > 0 && !isEdit && !copyFromId) {
         const defFirm = fList.find((f) => f.is_default === 1) || fList[0];
         setFirmId(defFirm.id);
+        const firmBranches = bList.filter((b) => Number(b.firm_id) === Number(defFirm.id));
+        const defBranch = firmBranches.find((b) => b.is_default === 1) || firmBranches[0];
+        if (defBranch) setBranchId(defBranch.id);
         if (isManual) {
-          fetchNextNumber(date, MANUAL_ORDER_PREFIX, defFirm.id);
+          fetchNextNumber(date, MANUAL_ORDER_PREFIX, defFirm.id, defBranch?.id);
           return;
         }
         let initPref = 'TSQOT';
-        if (defFirm.quotation_prefix) {
+        if (defBranch?.quotation_prefix) {
+          initPref = defBranch.quotation_prefix.trim().toUpperCase();
+        } else if (defFirm.quotation_prefix) {
           initPref = defFirm.quotation_prefix.trim().toUpperCase();
         } else if (
           defFirm.code?.toUpperCase().includes('AP') ||
@@ -187,7 +194,7 @@ export default function QuotationNew() {
           initPref = 'TSAPQOT';
         }
         setPrefix(initPref);
-        fetchNextNumber(date, initPref, defFirm.id);
+        fetchNextNumber(date, initPref, defFirm.id, defBranch?.id);
       }
     });
 
@@ -307,25 +314,57 @@ export default function QuotationNew() {
     }
   }, [date, isEdit, userEditedNumber]);
 
+  function defaultBranchForFirm(fId: number | '', bList: Branch[] = branches) {
+    if (!fId) return undefined;
+    const matching = bList.filter((b) => Number(b.firm_id) === Number(fId));
+    return matching.find((b) => b.is_default === 1) || matching[0];
+  }
+
+  function prefixForFirmBranch(selectedFirm?: Firm, selectedBranch?: Branch) {
+    if (selectedBranch?.quotation_prefix && selectedBranch.quotation_prefix.trim().toUpperCase() !== 'QTN') {
+      return selectedBranch.quotation_prefix.trim().toUpperCase();
+    }
+    const bText = [selectedBranch?.name, selectedBranch?.code, selectedBranch?.city, selectedBranch?.state].filter(Boolean).join(' ').toUpperCase();
+    if (/VISAKHAPATNAM|VIZAG|ANDHRA|VIJAYAWADA|\bAP\b/.test(bText)) return 'TSAPQOT';
+    if (selectedFirm?.quotation_prefix && selectedFirm.quotation_prefix.trim().toUpperCase() !== 'QTN') {
+      return selectedFirm.quotation_prefix.trim().toUpperCase();
+    }
+    if (
+      selectedFirm?.code?.toUpperCase().includes('AP') ||
+      selectedFirm?.name?.toUpperCase().includes('AP') ||
+      /ANDHRA/i.test(selectedFirm?.state || '')
+    ) {
+      return 'TSAPQOT';
+    }
+    return 'TSQOT';
+  }
+
   function handleFirmChange(newFirmId: number | '') {
     setFirmId(newFirmId);
-    setBranchId('');
     setSeriesNote('');
     const selectedFirm = firms.find((f) => f.id === newFirmId);
-    let newPrefix = 'TSQOT';
-    if (selectedFirm) {
-      if (selectedFirm.quotation_prefix) {
-        newPrefix = selectedFirm.quotation_prefix.trim().toUpperCase();
-      } else if (
-        selectedFirm.code?.toUpperCase().includes('AP') ||
-        selectedFirm.name?.toUpperCase().includes('AP')
-      ) {
-        newPrefix = 'TSAPQOT';
-      }
-    }
+    const defBranch = defaultBranchForFirm(newFirmId);
+    setBranchId(defBranch ? defBranch.id : '');
+    const newPrefix = prefixForFirmBranch(selectedFirm, defBranch);
     setPrefix(newPrefix);
     if (!isEdit && !userEditedNumber) {
-      fetchNextNumber(date, newPrefix, newFirmId);
+      fetchNextNumber(date, newPrefix, newFirmId, defBranch?.id);
+    }
+  }
+
+  function handleBranchChange(newBranchId: number | '') {
+    setBranchId(newBranchId);
+    setSeriesNote('');
+    const selectedBranch = branches.find((b) => b.id === newBranchId);
+    if (selectedBranch) {
+      const targetFirmId = selectedBranch.firm_id;
+      setFirmId(targetFirmId);
+      const selectedFirm = firms.find((f) => f.id === targetFirmId);
+      const newPrefix = prefixForFirmBranch(selectedFirm, selectedBranch);
+      setPrefix(newPrefix);
+      if (!isEdit && !userEditedNumber) {
+        fetchNextNumber(date, newPrefix, targetFirmId, selectedBranch.id);
+      }
     }
   }
 
@@ -379,8 +418,9 @@ export default function QuotationNew() {
 
     if (targetFirm) {
       setFirmId(targetFirm.id);
-      setBranchId('');
-      fetchNextNumber(date, newPref, targetFirm.id);
+      const defBranch = defaultBranchForFirm(targetFirm.id);
+      setBranchId(defBranch ? defBranch.id : '');
+      fetchNextNumber(date, newPref, targetFirm.id, defBranch?.id);
     } else {
       fetchNextNumber(date, newPref, firmId, branchId);
     }
@@ -1163,20 +1203,41 @@ export default function QuotationNew() {
                   {firms.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.code})</option>)}
                 </select>
               </div>
+              {branches.length > 0 && (
+                <div className="ts-fld">
+                  <label htmlFor="q-branch">Firm branch</label>
+                  <select id="q-branch" className="ts-fi" value={branchId} onChange={(e) => handleBranchChange(e.target.value ? Number(e.target.value) : '')}>
+                    <option value="">Select branch…</option>
+                    {branches.map((b) => {
+                      const labelText = [b.name, b.city || b.state].filter(Boolean).join(' — ');
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {labelText}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
             </div>
             {(() => {
               const currentFirm = firms.find((f) => f.id === firmId);
-              const addr = currentFirm?.address_line_1
-                ? [currentFirm.address_line_1, currentFirm.city, currentFirm.state].filter(Boolean).join(', ')
-                : null;
-              const gstin = currentFirm?.gstin;
-              const pan = currentFirm?.pan;
-              if (!addr && !gstin && !pan && !currentFirm) return null;
+              const currentBranch = branches.find((b) => b.id === branchId) || defaultBranchForFirm(firmId);
+              const addr = currentBranch?.address
+                ? [currentBranch.address, currentBranch.city, currentBranch.state].filter(Boolean).join(', ')
+                : currentFirm?.address_line_1
+                  ? [currentFirm.address_line_1, currentFirm.city, currentFirm.state, currentFirm.pincode].filter(Boolean).join(', ')
+                  : null;
+              const gstin = currentBranch?.gstin || currentFirm?.gstin;
+              const pan = currentBranch?.pan || currentFirm?.pan;
+              if (!addr && !gstin && !pan && !currentFirm && !currentBranch) return null;
               return (
                 <div className="text-xs text-subtle bg-tile px-3.5 py-2.5 rounded-xl border border-line2 flex items-start gap-2.5 mt-3">
                   <span className="text-sm">📍</span>
                   <div className="flex-1">
-                    <span className="font-semibold text-fg">{currentFirm?.name || 'Selected Firm'}: </span>
+                    <span className="font-semibold text-fg">
+                      {currentBranch?.name || currentFirm?.name || 'Selected Branch'}:{' '}
+                    </span>
                     <span>{addr || 'Address configured in Multi-Firm setup'}</span>
                     {gstin && <span className="ml-3 font-mono text-[11px] font-semibold text-fg">GSTIN: {gstin}</span>}
                     {pan && <span className="ml-2 font-mono text-[11px] text-subtle">PAN: {pan}</span>}

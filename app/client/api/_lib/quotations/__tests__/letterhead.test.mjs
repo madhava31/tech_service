@@ -3,8 +3,9 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { firmSeries, firmForNumber, withLetterhead, firmForPoNumber } = await import('../letterhead.js');
-const { resolveCompanyDetails } = await import('../../pdf/quotationPdf.js');
+const { firmSeries, firmForNumber, withLetterhead, firmForPoNumber, resolveBranchRegion } = await import('../letterhead.js');
+const { resolveCompanyDetails, resolveSignatureImage, streamQuotationPdfV2 } = await import('../../pdf/quotationPdf.js');
+const { collectPdf } = await import('../../pdf/pdfBuffer.js');
 
 const HQ = { id: 1, firm_code: 'TECH-HQ', firm_name: 'Technicon Services', quotation_prefix: 'TSQOT', is_default: 1, gstin: null, address_line_1: null };
 const AP = { id: 2, firm_code: 'TECH - AP', firm_name: 'Technicon Services_AP', quotation_prefix: null, is_default: 0, gstin: null, address_line_1: null };
@@ -99,5 +100,77 @@ describe('the Sent PO PDF letterhead', () => {
     const c = printPo({ number: 'TSPO262746', firm_id: null });
     assert.deepEqual(c.address, ['Peerzadiguda, Hyderabad, Telangana 500098', 'GSTIN: 36BBBBB1111B1Z1']);
     assert.equal(firmForPoNumber('TSAPPOX1', [ap]), null, 'TSAPPO must be followed by a non-letter');
+  });
+});
+
+describe('branch-wise stamp, signature, and details isolation', () => {
+  const vizagBranch = {
+    id: 21,
+    firm_id: 2,
+    branch_name: 'Visakhapatnam',
+    branch_code: 'VIZAG',
+    address_line_1: 'Yamini Residency Flat No 404',
+    city: 'Visakhapatnam',
+    state: 'Andhra Pradesh',
+    pincode: '530001',
+    gstin: '37ACDPY0342G1ZM',
+    is_default: 1,
+  };
+  const tsBranch = {
+    id: 10,
+    firm_id: 1,
+    branch_name: 'Telangana',
+    branch_code: 'TS-HQ',
+    address_line_1: '6-83/S-202, Divya Sai Residency',
+    city: 'Hyderabad',
+    state: 'Telangana',
+    pincode: '500098',
+    gstin: '36BBBBB1111B1Z1',
+    is_default: 1,
+  };
+  const fakeTelanganaSig = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
+  const tsSettings = { ...settings, signature_image: fakeTelanganaSig };
+
+  test('Telangana quotation resolves to telangana region, TS address/GSTIN, and TS signature', () => {
+    const q = withLetterhead({ number: 'TSQOT2627/100', firm_id: 1, branch_id: 10 }, firms, [tsBranch, vizagBranch]);
+    assert.equal(resolveBranchRegion(q), 'telangana');
+    const c = resolveCompanyDetails(q, tsSettings);
+    assert.ok(c.address.join(' ').includes('Telangana'));
+    assert.ok(c.address.some((l) => l.includes('36BBBBB1111B1Z1')));
+    assert.ok(!c.address.join(' ').includes('Visakhapatnam'));
+    const sig = resolveSignatureImage(q, tsSettings);
+    assert.ok(Buffer.isBuffer(sig), 'uses Settings signature buffer for Telangana');
+  });
+
+  test('Visakhapatnam quotation resolves to vizag region, Vizag address/GSTIN, and Vizag stamp asset (never TS)', () => {
+    const q = withLetterhead({ number: 'TSAPQOT2627/125', firm_id: 2, branch_id: 21 }, firms, [tsBranch, vizagBranch]);
+    assert.equal(resolveBranchRegion(q), 'vizag');
+    const c = resolveCompanyDetails(q, tsSettings);
+    assert.ok(c.address.join(' ').includes('Visakhapatnam'));
+    assert.ok(c.address.some((l) => l.includes('37ACDPY0342G1ZM')));
+    assert.ok(!c.address.join(' ').includes('Peerzadiguda'), 'no Telangana address');
+    assert.ok(!c.address.join(' ').includes('36BBBBB1111B1Z1'), 'no Telangana GSTIN');
+    const sig = resolveSignatureImage(q, tsSettings);
+    assert.equal(typeof sig, 'string');
+    assert.ok(sig.endsWith('signature-vizag.jpg'), `expected signature-vizag.jpg, got ${sig}`);
+  });
+
+  test('Vizag quotation without branch GSTIN never falls back to Telangana Settings GSTIN', () => {
+    const q = { number: 'TSAPQOT2627/126', firm_id: 2, branch_id: 21, branch_name: 'Visakhapatnam', branch_city: 'Visakhapatnam', branch_state: 'Andhra Pradesh', branch_address_line_1: 'Vizag Office' };
+    const c = resolveCompanyDetails(q, tsSettings);
+    assert.ok(!c.address.some((l) => l.includes('36BBBBB1111B1Z1')));
+    assert.ok(!c.address.join(' ').includes('Peerzadiguda'));
+  });
+
+  test('streams valid PDFs for both Telangana and Visakhapatnam branches', async () => {
+    const items = [{ part_no: 'P-1', description: 'HPLC Column', hsn_sac: '9027', qty: 1, unit: 'Nos', price: 1000, amount: 1000 }];
+    const tsQ = withLetterhead({ number: 'TSQOT2627/101', date: '2026-12-02', company_name: 'Acme', firm_id: 1, branch_id: 10, tax_percent: 18, subtotal: 1000, taxable_amount: 1000, tax_amount: 180, total: 1180 }, firms, [tsBranch, vizagBranch]);
+    const vizagQ = withLetterhead({ number: 'TSAPQOT2627/126', date: '2026-12-02', company_name: 'Acme', firm_id: 2, branch_id: 21, tax_percent: 18, subtotal: 1000, taxable_amount: 1000, tax_amount: 180, total: 1180 }, firms, [tsBranch, vizagBranch]);
+
+    const tsPdf = await collectPdf((sink) => streamQuotationPdfV2(sink, { quotation: tsQ, items, settings }));
+    const vizagPdf = await collectPdf((sink) => streamQuotationPdfV2(sink, { quotation: vizagQ, items, settings }));
+    assert.ok(tsPdf.subarray(0, 5).toString() === '%PDF-' && tsPdf.length > 5000);
+    assert.ok(vizagPdf.subarray(0, 5).toString() === '%PDF-' && vizagPdf.length > 5000);
+    assert.notEqual(tsPdf.length, vizagPdf.length, 'PDFs embed distinct branch details and stamp assets');
   });
 });

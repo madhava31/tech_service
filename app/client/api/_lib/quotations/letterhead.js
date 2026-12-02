@@ -32,6 +32,40 @@ export function isApFirm(firm) {
   );
 }
 
+const VIZAG_RE = /visakhapatnam|vizag|andhra|vijayawada|\bap\b/i;
+const TELANGANA_RE = /telangana|hyderabad|\bhq\b/i;
+
+/**
+ * Which branch region a quotation / PO belongs to ('vizag' or 'telangana').
+ * Checks the saved branch fields first, then firm fields / GSTIN state code (37 = AP, 36 = TS),
+ * then the document number series (TSAP... = Vizag/AP), with 'telangana' as safe fallback.
+ * Never reads any user/session branch.
+ */
+export function resolveBranchRegion(doc) {
+  if (!doc) return 'telangana';
+  const branchText = [doc.branch_name, doc.branch_code, doc.branch_city, doc.branch_state].map(clean).filter(Boolean).join(' ');
+  if (branchText) {
+    if (VIZAG_RE.test(branchText)) return 'vizag';
+    if (TELANGANA_RE.test(branchText)) return 'telangana';
+  }
+  const branchGstin = clean(doc.branch_gstin);
+  if (branchGstin.startsWith('37')) return 'vizag';
+  if (branchGstin.startsWith('36')) return 'telangana';
+
+  const firmText = [doc.firm_code, doc.firm_name, doc.firm_state].map(clean).filter(Boolean).join(' ');
+  if (firmText) {
+    if (VIZAG_RE.test(firmText)) return 'vizag';
+    if (TELANGANA_RE.test(firmText)) return 'telangana';
+  }
+  const firmGstin = clean(doc.firm_gstin);
+  if (firmGstin.startsWith('37')) return 'vizag';
+  if (firmGstin.startsWith('36')) return 'telangana';
+
+  const num = clean(doc.number).toUpperCase();
+  if (/^TSAP(?:QOT|PO|PI)?(?:[^A-Z]|$)/.test(num)) return 'vizag';
+  return 'telangana';
+}
+
 // The prefix followed by anything but a letter: TSQOT matches TSQOT2627/12, not TSQOTX or TSAPQOT.
 const inSeries = (number, series) => new RegExp(`^${escape(series)}([^A-Za-z]|$)`, 'i').test(number);
 
@@ -88,16 +122,22 @@ const BRANCH_FIELDS = {
  */
 export function withLetterhead(q, firms = [], branches = [], pickByNumber = firmForNumber) {
   if (!q) return q;
+  const savedBranch = q.branch_id ? branches.find((b) => Number(b.id) === Number(q.branch_id)) : null;
   const bySeries = pickByNumber(q.number, firms);
-  const firm = bySeries || firms.find((f) => Number(f.id) === Number(q.firm_id)) || null;
+  const firm =
+    bySeries ||
+    firms.find((f) => Number(f.id) === Number(q.firm_id)) ||
+    (savedBranch ? firms.find((f) => Number(f.id) === Number(savedBranch.firm_id)) : null) ||
+    null;
   if (!firm) return q;
   const out = { ...q };
   const firmChanged = Number(firm.id) !== Number(q.firm_id);
-  if (firmChanged) for (const [k, col] of Object.entries(FIRM_FIELDS)) out[k] = firm[col] ?? null;
+  if (firmChanged || (!out.firm_name && !out.firm_address_line_1)) {
+    for (const [k, col] of Object.entries(FIRM_FIELDS)) out[k] = firm[col] ?? null;
+  }
 
-  const savedBranch = q.branch_id ? branches.find((b) => Number(b.id) === Number(q.branch_id)) : null;
   const branchOk = savedBranch && Number(savedBranch.firm_id) === Number(firm.id);
-  if (branchOk && !firmChanged) return out; // the saved firm and branch print as they are
+  if (branchOk && !firmChanged && (out.branch_name || out.branch_address_line_1)) return out; // the saved firm and branch print as they are
   const branch = branchOk
     ? savedBranch
     : branches.filter((b) => Number(b.firm_id) === Number(firm.id)).sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.id) - Number(b.id))[0];

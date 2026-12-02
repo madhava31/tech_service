@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { FONT_REGULAR_PATH, FONT_BOLD_PATH, imageBuffer, amountInWordsWithPaise } from './documents.js';
 import { lineRate, lineGstFigures } from '../quotations/lineGst.js';
+import { resolveBranchRegion } from '../quotations/letterhead.js';
 
 const rateText = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
@@ -22,6 +23,20 @@ export function gstByRate(items, overallDiscount, defaultRate) {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGO_PATH = path.join(__dirname, 'technicon-letterhead.png');
+const TELANGANA_SIG_PATH = path.join(__dirname, 'signature.png');
+const VIZAG_SIG_PATH = path.join(__dirname, 'signature-vizag.jpg');
+
+/**
+ * Selects the official stamp + signature asset for the quotation's branch.
+ * Vizag quotations exclusively use the Vizag stamp/signature and never fall back
+ * to the Telangana Settings signature.
+ */
+export function resolveSignatureImage(quotation, settings = {}) {
+  if (resolveBranchRegion(quotation) === 'vizag') {
+    return fs.existsSync(VIZAG_SIG_PATH) ? VIZAG_SIG_PATH : null;
+  }
+  return imageBuffer(settings?.signature_image) || (fs.existsSync(TELANGANA_SIG_PATH) ? TELANGANA_SIG_PATH : null);
+}
 
 const PAGE = { width: 595.28, height: 841.89 };
 const M = 30; // page margin
@@ -46,7 +61,8 @@ const text = (v) => (v === undefined || v === null ? '' : String(v).trim());
 // setup), then System > Settings, then the built-in Technicon text, so a value added in Settings shows
 // on every quotation whose firm or branch has not got its own.
 function resolveCompanyDetails(q, s = {}) {
-  const name = text(q?.firm_legal_name) || text(q?.firm_name) || text(s.company_name) || COMPANY.name;
+  const isVizag = resolveBranchRegion(q) === 'vizag';
+  const name = text(q?.firm_legal_name) || text(q?.firm_name) || (!isVizag ? text(s.company_name) : '') || COMPANY.name;
   const signatory = text(q?.branch_signatory) || COMPANY.signatory;
   const split = (v) => String(v || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lines = (a1, a2, city, state, pin) => [text(a1), text(a2), [city, state, pin].filter(Boolean).join(', ')].filter(Boolean);
@@ -54,14 +70,15 @@ function resolveCompanyDetails(q, s = {}) {
   let address = split(q?.branch_doc_address);
   if (!address.length) address = lines(q?.branch_address_line_1, q?.branch_address_line_2, q?.branch_city, q?.branch_state, q?.branch_pincode);
   if (!address.length) address = lines(q?.firm_address_line_1, q?.firm_address_line_2, q?.firm_city, q?.firm_state, q?.firm_pincode);
-  if (!address.length) address = text(s.address) ? [text(s.address)] : COMPANY.address;
+  if (!address.length && !isVizag) address = text(s.address) ? [text(s.address)] : COMPANY.address;
 
-  const gstin = text(q?.branch_gstin) || text(q?.firm_gstin) || text(s.gstin);
+  const gstin = text(q?.branch_gstin) || text(q?.firm_gstin) || (!isVizag ? text(s.gstin) : '');
   if (gstin && !address.some((l) => l.toUpperCase().includes('GSTIN'))) address = [...address, `GSTIN: ${gstin}`];
 
-  const phone = text(q?.branch_phone) || text(q?.firm_phone) || text(s.phone);
-  const email = text(q?.branch_email) || text(q?.firm_email) || text(s.email);
-  const contact = [phone && `Phone: ${phone}`, text(s.landline) && `Landline: ${text(s.landline)}`, email && `Email: ${email}`].filter(Boolean).join('  |  ');
+  const phone = text(q?.branch_phone) || text(q?.firm_phone) || (!isVizag ? text(s.phone) : '');
+  const email = text(q?.branch_email) || text(q?.firm_email) || (!isVizag ? text(s.email) : '');
+  const landline = !isVizag ? text(s.landline) : '';
+  const contact = [phone && `Phone: ${phone}`, landline && `Landline: ${landline}`, email && `Email: ${email}`].filter(Boolean).join('  |  ');
 
   // Bank details: what is typed in System > Settings comes first; the branch's own bank is used only
   // when Settings has none (a branch gets placeholder bank text when it is created, which must never
@@ -560,12 +577,12 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
   const forW = doc.widthOfString(forLabel);
   doc.text(forLabel, M + W - nameW - forW, y, { lineBreak: false });
   doc.font(B).text(company.name, M + W - nameW, y, { lineBreak: false });
-  // Signature / stamp uploaded in Settings, above the signatory's name.
-  const sig = imageBuffer(s.signature_image);
+  // Branch-specific stamp and signature above the signatory's name.
+  const sig = resolveSignatureImage(quotation, s);
   if (sig) {
-    try { doc.image(sig, M + W - 130, y + 12, { fit: [130, 40], align: 'right' }); } catch { /* unreadable image: skip */ }
+    try { doc.image(sig, M + W - 130, y + 12, { fit: [130, 44], align: 'right' }); } catch { /* unreadable image: skip */ }
   }
-  doc.font(B).fontSize(8.5).text(company.signatory, rx, y + 56, { width: rightW, align: 'right' });
+  doc.font(B).fontSize(8.5).text(company.signatory, rx, y + 58, { width: rightW, align: 'right' });
   doc.font(R).fontSize(8.5).text('Authorised Signatory', rx, doc.y + 1, { width: rightW, align: 'right' });
 
   doc.end();
