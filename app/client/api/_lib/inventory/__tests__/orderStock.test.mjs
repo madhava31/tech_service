@@ -189,3 +189,20 @@ describe('sale reports', () => {
     assert.equal(S.stock, 10 - 4 - 2);
   });
 });
+
+describe('an older challan whose stock is taken out later', () => {
+  test('until it is marked tracked it moves nothing; when taken out it takes its goods once', async () => {
+    S.dcs.push({ id: 5, quotation_id: null, tracked: false, items: [{ qty: 4, returned: 0 }] });
+    assert.deepEqual((await applyOrderStock({ dcId: 5 }, { warehouseId: WH, ref: { type: REF.DC, id: 5 }, reason: 'x' })).out, 4, 'the rule itself counts it as soon as it is applied');
+    assert.equal(S.stock, 6);
+    await apply({ dcId: 5 }, REF.DC, 5);
+    assert.equal(S.stock, 6, 'applying again takes nothing more');
+  });
+
+  test('with a quotation whose invoice already took the goods, nothing more leaves', async () => {
+    await addInvoice(11, 5);
+    S.dcs.push({ id: 6, quotation_id: Q, items: [{ qty: 5, returned: 0 }] });
+    await apply({ quotationId: Q }, REF.DC, 6);
+    assert.equal(S.stock, 5);
+  });
+});

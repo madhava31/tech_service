@@ -357,6 +357,38 @@ router.get('/returnables-due', async (req, res) => {
   }
 });
 
+// POST /api/delivery-challans/:id/take-stock { warehouse_id } — for a challan made before delivery challans took stock out
+// (migration 024): takes its goods out of the warehouse now. Done challan by challan on purpose: an older challan may have
+// been accounted for by hand (an adjustment, a sale report), and only the user knows. With a quotation, goods an invoice
+// already took out are not taken again (the order rule). Refused when the warehouse does not hold enough.
+router.post('/:id/take-stock', async (req, res) => {
+  try {
+    if (!(await dcStockReady())) return res.status(503).json({ error: 'Stock needs a database update (migration 024) that has not been applied yet.', code: 'MIGRATION_REQUIRED' });
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Only an administrator can take stock out for an older challan.' });
+    const dc = await findChallan(req, req.params.id);
+    if (!dc) return res.status(404).json({ error: 'Delivery challan not found' });
+    if (dc.stock_tracked) return res.status(409).json({ error: 'The stock for this challan was already taken out.' });
+    const wid = Number(req.body?.warehouse_id);
+    const wh = Number.isInteger(wid) && wid > 0 ? await db.prepare(`SELECT id FROM warehouse WHERE id = ? AND is_active = 1`).get(wid) : null;
+    if (!wh) return res.status(400).json({ error: 'Choose the warehouse the goods left from.' });
+    const userId = await resolveUserId(req.user);
+    const moved = await db.transaction(async () => {
+      await db.prepare(`UPDATE delivery_challan SET warehouse_id = ?, stock_tracked = TRUE, updated_at = NOW() WHERE id = ?`).run(wid, dc.id);
+      return applyOrderStock(dcScope(dc), {
+        warehouseId: wid,
+        ref: { type: REF.DC, id: dc.id },
+        backRef: { type: REF.DC_REMOVED, id: dc.id },
+        reason: `DC ${dc.number} (stock taken out later)`,
+        userId,
+      });
+    });
+    const full = await findChallan(req, dc.id);
+    res.json({ ...full, stock_moved: { out: moved.out, back: moved.back } });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to take the stock out. Please try again.');
+  }
+});
+
 // POST /api/delivery-challans/:id/return — goods that came back on a returnable challan: { items: [{ id, qty }] }.
 // The quantities are added to each line's returned quantity and put back into the challan's warehouse.
 router.post('/:id/return', async (req, res) => {

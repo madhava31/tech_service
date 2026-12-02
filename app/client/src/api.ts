@@ -686,6 +686,8 @@ export interface DeliveryChallanListRow {
   /** e.g. "TS-PE-AAS × 1, TS-MT-ANBAL × 2" */
   items_summary: string | null;
   expected_return_date?: string | null;
+  /** false: made before stock was tracked (migration 024), so its stock was not taken out. */
+  stock_tracked?: boolean;
   return_status?: ReturnStatus | null;
 }
 
@@ -1875,6 +1877,8 @@ export const api = {
     stockCheck: (data: { warehouse_id: number | null; part_nos: string[]; quotation_id?: number | null }) =>
       request<{ available: boolean; items: ChallanStockLine[] }>('/delivery-challans/stock-check', { method: 'POST', body: JSON.stringify(data) }),
     returnablesDue: (days = 3) => request<{ available: boolean; challans: ReturnableDueRow[] }>(`/delivery-challans/returnables-due?days=${days}`),
+    /** An older challan (made before stock was tracked): take its goods out of the chosen warehouse now. */
+    takeStock: (id: number, warehouseId: number) => request<DeliveryChallan & { stock_moved: { out: number; back: number } }>(`/delivery-challans/${id}/take-stock`, { method: 'POST', body: JSON.stringify({ warehouse_id: warehouseId }) }),
     recordReturn: (id: number, items: { id: number; qty: number }[]) => request<DeliveryChallan>(`/delivery-challans/${id}/return`, { method: 'POST', body: JSON.stringify({ items }) }),
     create: (data: DeliveryChallanInput) => request<DeliveryChallan>('/delivery-challans', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: number, data: DeliveryChallanInput) => request<DeliveryChallan>(`/delivery-challans/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

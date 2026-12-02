@@ -252,6 +252,7 @@ export default function DeliveryChallans() {
                       <td>
                         <span className={`ts-st ${r.challan_type === 'returnable' ? 'ts-tone-warn' : ''}`}>{typeLabel(r.challan_type)}</span>
                         {r.return_status && <div className="mt-1"><ReturnBadge status={r.return_status} /></div>}
+                        {r.stock_tracked === false && <div className="mt-1"><span className="ts-st ts-tone-warn" title="Made before stock was tracked: open it to take the stock out">Stock not taken out</span></div>}
                       </td>
                       <td className="ts-muted font-mono text-[12px]" style={{ maxWidth: 260, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.items_summary || ''}>{r.items_summary || '—'}</td>
                       <td>{r.quotation_id ? <Link to={`/quotations/${r.quotation_id}`} className="ts-lnk">{r.quotation_number}</Link> : <span className="ts-muted">Manual</span>}</td>
