@@ -28,9 +28,23 @@ export function getDateRangePresets(): DateRangePreset[] {
     { id: 'thisMonth', label: 'This Month', start: fmt(startOfMonth), end: fmt(endOfMonth) },
     { id: 'thisQuarter', label: 'This Quarter', start: fmt(startOfQuarter), end: fmt(endOfQuarter) },
     { id: 'thisYear', label: 'This Year', start: fmt(startOfYear), end: fmt(endOfYear) },
-    { id: 'oct25_sep26', label: 'Oct 25 — Sep 26', start: '2025-10-01', end: '2026-09-30' },
+    financialYearPreset(now),
     { id: 'allTime', label: 'All Time' },
   ];
+}
+
+/**
+ * The financial year (1 April to 31 March) that `now` falls in, for example "FY 2026-27" for any day from 1 Apr 2026
+ * to 31 Mar 2027. It moves on by itself each April.
+ */
+export function financialYearPreset(now: Date = new Date()): DateRangePreset {
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return {
+    id: 'financialYear',
+    label: `FY ${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`,
+    start: `${startYear}-04-01`,
+    end: `${startYear + 1}-03-31`,
+  };
 }
 
 export const DATE_RANGE_EVENT = 'technicon-date-range-change';
@@ -45,7 +59,14 @@ export function broadcastDateRange(preset: DateRangePreset) {
 export function getStoredDateRange(): DateRangePreset {
   try {
     const raw = localStorage.getItem('technicon_date_range');
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const saved = JSON.parse(raw) as DateRangePreset;
+      // A saved choice is looked up again by its id, so "This Month" or the financial year is today's, not the day it was
+      // picked; the old fixed "Oct 25 - Sep 26" choice becomes the current financial year.
+      const current = getDateRangePresets().find((p) => p.id === saved.id);
+      if (current) return current;
+      if (saved.id !== 'oct25_sep26') return saved;
+    }
   } catch {}
-  return { id: 'oct25_sep26', label: 'Oct 25 — Sep 26', start: '2025-10-01', end: '2026-09-30' };
+  return financialYearPreset();
 }
