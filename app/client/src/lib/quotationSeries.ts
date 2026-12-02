@@ -10,6 +10,19 @@ export const BASE_SERIES: SeriesOption[] = [
   { prefix: 'TSAPQOT', label: 'TSAPQOT (Andhra Pradesh — AP)' },
 ];
 
+/**
+ * Whether a quotation number belongs to a series: "TSQOT" matches TSQOT2627/12 but not TSAPQOT2627/3 (the character after the
+ * prefix must not be a letter). The same rule the Quotations list uses on the server. An empty prefix matches everything.
+ */
+export function inSeries(number: string | null | undefined, prefix: string): boolean {
+  const p = prefix.trim();
+  if (!p) return true;
+  const n = String(number || '');
+  if (n.slice(0, p.length).toUpperCase() !== p.toUpperCase()) return false;
+  const next = n.charAt(p.length);
+  return next === '' || !/[A-Za-z]/.test(next);
+}
+
 /** The standard series plus the quotation prefix of every other firm, each prefix once. */
 export function seriesOptions(firms: { name: string; quotation_prefix?: string | null }[]): SeriesOption[] {
   const out = [...BASE_SERIES];

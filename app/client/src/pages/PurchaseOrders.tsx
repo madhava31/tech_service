@@ -11,6 +11,7 @@ import { ExpandableSearch } from '../components/ExpandableSearch';
 import { EditPoReceivedModal } from '../components/EditPoReceivedModal';
 import { SentPosList } from '../components/SentPosList';
 import { showToast } from '../lib/savePdf';
+import { seriesOptions, BASE_SERIES, inSeries, type SeriesOption } from '../lib/quotationSeries';
 
 const PAGE_SIZE = 20;
 
@@ -81,6 +82,12 @@ function ReceivedPos() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  // The firm the PO was received for: the number series of its quotation (TSQOT, TSAPQOT, ...); empty = all firms.
+  const [seriesFilter, setSeriesFilter] = useState('');
+  const [seriesList, setSeriesList] = useState<SeriesOption[]>(BASE_SERIES);
+  useEffect(() => {
+    api.firms.list().then((firms) => setSeriesList(seriesOptions(firms))).catch(() => {});
+  }, []);
   const [page, setPage] = useState(1);
 
   // The POs received (PO received and manual orders) and the older purchase order records, by date: newest on top, oldest at the bottom.
@@ -132,7 +139,7 @@ function ReceivedPos() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, dateFilter]);
+  }, [search, statusFilter, dateFilter, seriesFilter]);
 
   const statuses = useMemo(() => Array.from(new Set(rows.map((po) => po.status))).sort(), [rows]);
 
@@ -142,6 +149,7 @@ function ReceivedPos() {
     return rows.filter((r) => {
       if (statusFilter && r.status !== statusFilter) return false;
       if (!matchesDate(r.date, range)) return false;
+      if (seriesFilter && !inSeries(r.quotation_number, seriesFilter)) return false;
       if (q) {
         const number = (r.number || '').toLowerCase();
         const company = (r.company_name || '').toLowerCase();
@@ -149,7 +157,7 @@ function ReceivedPos() {
       }
       return true;
     });
-  }, [rows, search, statusFilter, dateFilter]);
+  }, [rows, search, statusFilter, dateFilter, seriesFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -158,12 +166,13 @@ function ReceivedPos() {
     [filtered, currentPage]
   );
 
-  const hasActiveFilters = search !== '' || statusFilter !== '' || dateFilter !== 'all';
+  const hasActiveFilters = search !== '' || statusFilter !== '' || dateFilter !== 'all' || seriesFilter !== '';
 
   function resetFilters() {
     setSearch('');
     setStatusFilter('');
     setDateFilter('all');
+    setSeriesFilter('');
   }
 
   const kpis = useMemo(() => {
@@ -220,6 +229,20 @@ function ReceivedPos() {
               ariaLabel="Search purchase orders"
               maxWidth="280px"
             />
+            <select
+              value={seriesFilter}
+              onChange={(e) => setSeriesFilter(e.target.value)}
+              className="ts-fi ts-sel"
+              aria-label="Filter by firm (number series)"
+              title="Show only the POs received for one firm's quotations"
+            >
+              <option value="">All firms</option>
+              {seriesList.map((s) => (
+                <option key={s.prefix} value={s.prefix}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
