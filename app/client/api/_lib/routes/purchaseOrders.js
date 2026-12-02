@@ -8,10 +8,13 @@ import { requireAdminFor } from '../auth/middleware.js';
 
 const router = Router();
 
-async function fullPO(id) {
+const isAdmin = (req) => req.user?.role === 'admin';
+
+async function fullPO(id, req) {
   const po = await db
     .prepare(
       `SELECT po.*, q.number AS quotation_number, q.subtotal, q.tax_percent, q.tax_amount, q.total,
+              q.created_by_user_id AS quotation_created_by_user_id,
               c.name AS company_name, c.address AS company_address, c.state AS company_state,
               c.gstin AS company_gstin, c.phone AS company_phone, u.username AS created_by_username,
               e.name AS sales_engineer_name,
@@ -28,6 +31,9 @@ async function fullPO(id) {
     )
     .get(id);
   if (!po) return null;
+  if (req && !isAdmin(req) && Number(po.quotation_created_by_user_id) !== Number(req.user?.id)) {
+    return null;
+  }
   const items = await db.prepare(`SELECT * FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(po.quotation_id);
   return { po, items };
 }
@@ -56,7 +62,7 @@ router.get('/received', async (req, res) => {
            JOIN quotation q ON q.id = p.quotation_id
            JOIN company c ON c.id = q.company_id
            ${own}
-          ORDER BY p.created_at DESC, p.id DESC`
+          ORDER BY p.po_date DESC, p.id DESC`
       )
       .all(...(own ? [req.user.id] : []));
     res.json(rows.map((r) => ({ ...r, total: Number(r.total) })));
@@ -67,15 +73,17 @@ router.get('/received', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
+    const own = isAdmin(req) ? '' : 'WHERE q.created_by_user_id = ?';
     const rows = await db
       .prepare(
         `SELECT po.*, q.number AS quotation_number, q.total, c.name AS company_name
          FROM purchase_order po
          JOIN quotation q ON q.id = po.quotation_id
          JOIN company c ON c.id = q.company_id
+         ${own}
          ORDER BY po.id DESC`
       )
-      .all();
+      .all(...(own ? [req.user.id] : []));
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
@@ -84,7 +92,7 @@ router.get('/', async (req, res) => {
 
 router.get('/:id', async (req, res) => {
   try {
-    const result = await fullPO(req.params.id);
+    const result = await fullPO(req.params.id, req);
     if (!result) return res.status(404).json({ error: 'Purchase order not found' });
     res.json({ ...result.po, items: result.items });
   } catch (err) {
@@ -97,7 +105,9 @@ router.post('/', async (req, res) => {
     const { quotation_id, client_po_ref, date } = req.body;
     if (!quotation_id) return res.status(400).json({ error: 'quotation_id is required' });
     const quotation = await db.prepare(`SELECT * FROM quotation WHERE id = ?`).get(quotation_id);
-    if (!quotation) return res.status(404).json({ error: 'Quotation not found' });
+    if (!quotation || (!isAdmin(req) && Number(quotation.created_by_user_id) !== Number(req.user?.id))) {
+      return res.status(404).json({ error: 'Quotation not found' });
+    }
 
     const prefix = (await db.prepare(`SELECT po_prefix FROM company_settings WHERE id = 1`).get()).po_prefix;
     const number = await nextNumber(prefix, 'purchase_order');
@@ -157,7 +167,7 @@ router.delete('/:id', requireAdminFor('delete purchase orders'), async (req, res
 
 router.get('/:id/pdf', async (req, res) => {
   try {
-    const result = await fullPO(req.params.id);
+    const result = await fullPO(req.params.id, req);
     if (!result) return res.status(404).json({ error: 'Purchase order not found' });
     const settings = await db.prepare(`SELECT * FROM company_settings WHERE id = 1`).get();
     res.setHeader('Content-Type', 'application/pdf');

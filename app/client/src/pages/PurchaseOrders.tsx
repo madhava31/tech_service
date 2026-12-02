@@ -83,13 +83,18 @@ function ReceivedPos() {
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [page, setPage] = useState(1);
 
-  // The POs received (PO received and manual orders) come first, then the older purchase order records.
+  // The POs received (PO received and manual orders) and the older purchase order records, by date: newest on top, oldest at the bottom.
   const load = () =>
     Promise.all([
       api.purchaseOrders.received().catch(() => [] as PurchaseOrder[]),
       api.purchaseOrders.list(),
     ])
-      .then(([received, older]) => setRows([...received.map((r) => ({ ...r, received: true })), ...older]))
+      .then(([received, older]) => {
+        const day = (v?: string | null) => String(v || '').slice(0, 10);
+        const all = [...received.map((r) => ({ ...r, received: true })), ...older];
+        all.sort((a, b) => day(b.date).localeCompare(day(a.date)) || Number(b.id) - Number(a.id));
+        setRows(all);
+      })
       .catch((e) => setError(e.message));
   useEffect(() => {
     load();
