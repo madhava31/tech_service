@@ -2579,10 +2579,15 @@ export const api = {
       return `${BASE}/export/inventory/intelligence${str ? `?${str}` : ''}`;
     },
 
-    salesReportsUrl: (startDate?: string, endDate?: string) => {
+    /** The full Sale Reports Excel file (reports and their items), with the same filters as the page. */
+    salesReportsUrl: (params: { warehouseId?: number; status?: string; sourceType?: string; q?: string; startDate?: string; endDate?: string } = {}) => {
       const q = new URLSearchParams();
-      if (startDate) q.set('startDate', startDate);
-      if (endDate) q.set('endDate', endDate);
+      if (params.warehouseId) q.set('warehouseId', String(params.warehouseId));
+      if (params.status) q.set('status', params.status);
+      if (params.sourceType) q.set('sourceType', params.sourceType);
+      if (params.q) q.set('q', params.q);
+      if (params.startDate) q.set('startDate', params.startDate);
+      if (params.endDate) q.set('endDate', params.endDate);
       const str = q.toString();
       return `${BASE}/export/sales/reports${str ? `?${str}` : ''}`;
     },
@@ -3067,7 +3072,16 @@ export interface SaleReportListResponse {
   total: number;
   limit: number;
   offset: number;
-  kpi: {
+  /** Counts over all sale reports (what the server sends). */
+  summary?: {
+    totalReports: number;
+    draftCount: number;
+    confirmedCount: number;
+    cancelledCount: number;
+    todayCount: number;
+    totalConfirmedValue: number;
+  };
+  kpi?: {
     totalReports: number;
     draftCount: number;
     confirmedCount: number;

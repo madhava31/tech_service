@@ -19,7 +19,9 @@ import {
   Boxes,
   ArrowRight,
   ChevronDown,
+  Download,
 } from 'lucide-react';
+import { DownloadLink } from '../../components/DownloadLink';
 import {
   DATE_RANGE_EVENT,
   getStoredDateRange,
@@ -159,7 +161,19 @@ export default function SaleReportList() {
 
       setReports(res.reports);
       setTotal(res.total);
-      if (res.kpi) setKpi(res.kpi);
+      const s = res.summary;
+      if (s) {
+        setKpi({
+          totalReports: Number(s.totalReports) || 0,
+          draftCount: Number(s.draftCount) || 0,
+          confirmedCount: Number(s.confirmedCount) || 0,
+          cancelledCount: Number(s.cancelledCount) || 0,
+          todaySalesCount: Number(s.todayCount) || 0,
+          confirmedTotalValue: Number(s.totalConfirmedValue) || 0,
+        });
+      } else if (res.kpi) {
+        setKpi(res.kpi);
+      }
     } catch (err: any) {
       setError(err.message || 'Failed to load sale reports');
     } finally {
@@ -220,6 +234,22 @@ export default function SaleReportList() {
         </div>
 
         <div className="flex items-center gap-3">
+          <DownloadLink
+            href={api.export.salesReportsUrl({
+              warehouseId: warehouseFilter ? Number(warehouseFilter) : undefined,
+              status: statusFilter || undefined,
+              sourceType: sourceFilter || undefined,
+              q: searchQuery.trim() || undefined,
+              startDate: dateRange.startDate || undefined,
+              endDate: dateRange.endDate || undefined,
+            })}
+            download
+            className="ts-btn ts-ghost"
+            title="Download the sale reports shown here, with their items, as an Excel file"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export Excel</span>
+          </DownloadLink>
           <Link
             to="/sale-reports/new"
             className="ts-btn ts-dark"
