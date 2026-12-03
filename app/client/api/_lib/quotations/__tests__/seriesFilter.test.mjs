@@ -43,6 +43,8 @@ describe('GET /api/quotations with series', () => {
         get: async (...p) => { record(p); if (/COUNT\(\*\) AS count FROM quotation q/.test(q)) return { count: 2 }; throw new Error(`unexpected get: ${q.slice(0, 80)}`); },
         all: async (...p) => {
           record(p);
+          // The invoice / payment schema check of the list (status "Invoiced", "Paid"): answered "not there", so it shows 0.
+          if (/information_schema\.columns/.test(q)) return [];
           if (/GROUP BY status/.test(q)) return [{ status: 'draft', count: 1 }, { status: 'sent', count: 1 }];
           if (/FROM quotation q JOIN company c/.test(q)) return [{ id: 1, number: 'TSQOT2627/12' }, { id: 2, number: 'TSQOT2627/13' }];
           throw new Error(`unexpected all: ${q.slice(0, 80)}`);

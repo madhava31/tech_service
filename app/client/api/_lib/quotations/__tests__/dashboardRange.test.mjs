@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 const { default: db } = await import('../../db/index.js');
 const { default: router, getPipeline } = await import('../../routes/dashboard.js');
+const { PAYMENTS_COLUMNS } = await import('../../payments/service.js');
 
 // Records every statement and its parameters; every query answers with empty or zero figures.
 function fake() {
@@ -60,6 +61,26 @@ describe('dashboard date range', () => {
       const l = log.find((x) => new RegExp(`FROM ${table}`).test(x.sql));
       assert.deepEqual(l.params, ['2026-01-01', '2026-03-31']);
     }
+  });
+
+  test('Revenue is the payments received in the range, by payment date (once migration 004 is applied)', async () => {
+    const log = [];
+    db.prepare = (sql) => ({
+      get: async (...params) => { log.push({ sql, params }); return /quotation_payment/.test(sql) ? { t: 12500 } : { t: 0, c: 0, n: 0 }; },
+      all: async (...params) => {
+        if (/information_schema/.test(sql)) return params[0].includes('quotation_payment') ? Object.entries(PAYMENTS_COLUMNS).flatMap(([t, cols]) => cols.map((c) => ({ table_name: t, column_name: c }))) : [];
+        log.push({ sql, params });
+        return /FROM quotation_payment/.test(sql) ? [{ month: '2026-12', total: '12500' }] : [];
+      },
+      run: async () => ({}),
+    });
+    const body = await call('/', { start: '2026-04-01', end: '2027-03-31' });
+    assert.equal(body.periodRevenue, 12500);
+    assert.equal(body.revenueBasis, 'payments');
+    assert.deepEqual(body.monthlyTrend, [{ month: '2026-12', total: 12500 }]);
+    const sum = log.find((l) => /SUM\(amount\)/.test(l.sql) && !/GROUP BY/.test(l.sql));
+    assert.match(sum.sql, /paid_on >= \? AND paid_on <= \?/);
+    assert.deepEqual(sum.params, ['2026-04-01', '2027-03-31']);
   });
 
   test('getPipeline() with no dates still counts everything', async () => {

@@ -5,6 +5,7 @@ import { sendRouteError } from '../http/errors.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
+import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
 
 const router = Router();
 
@@ -74,6 +75,8 @@ async function getNextReportNumber(prefix = 'SR') {
  */
 router.get('/', requireAuth, async (req, res) => {
   try {
+    // Invoices recorded on quotations appear here too: add the reports of any that do not have one yet.
+    await syncInvoiceReports();
     const { warehouseId, status, sourceType, companyId, q, startDate, endDate, limit = 50, offset = 0 } = req.query;
 
     const conditions = [];
@@ -880,9 +883,16 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
       return res.status(400).json({ error: 'ids must be a non-empty array of IDs' });
     }
 
-    const numericIds = ids.map((id) => Number(id)).filter((id) => Boolean(id) && !Number.isNaN(id));
+    let numericIds = ids.map((id) => Number(id)).filter((id) => Boolean(id) && !Number.isNaN(id));
     if (numericIds.length === 0) {
       return res.status(400).json({ error: 'No valid numeric IDs provided' });
+    }
+    // Reports made from an invoice stay as long as the invoice does (delete the invoice on its quotation instead).
+    const fromInvoices = (await db.prepare(`SELECT id, invoice_number, notes, source_quotation_id FROM sale_report WHERE id = ANY(?)`).all(numericIds)).filter(isInvoiceReport);
+    const keptIds = fromInvoices.map((r) => Number(r.id));
+    numericIds = numericIds.filter((id) => !keptIds.includes(id));
+    if (numericIds.length === 0) {
+      return res.status(409).json({ error: 'These reports come from invoices. Delete the invoice on its quotation to remove its report.' });
     }
 
     const withStock = await dcStockReady();
@@ -895,7 +905,7 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
       for (const r of reports) if (r.stock_tracked && r.status === 'CONFIRMED') await applyReportStock(r, userId, { sr: [r.id] });
     });
 
-    res.json({ success: true, deletedCount: numericIds.length });
+    res.json({ success: true, deletedCount: numericIds.length, keptFromInvoices: keptIds.length });
   } catch (err) {
     console.error('Failed to bulk delete sale reports:', err);
     sendRouteError(res, err, 500, 'Failed to bulk delete sale reports');
@@ -913,6 +923,9 @@ router.delete('/:id', requireAuth, requireAdminFor('delete sale reports'), async
 
     const existing = await db.prepare(`SELECT * FROM sale_report WHERE id = ?`).get(reportId);
     if (!existing) return res.status(404).json({ error: 'Sale report not found' });
+    if (isInvoiceReport(existing)) {
+      return res.status(409).json({ error: `This report comes from invoice ${existing.invoice_number}. Delete the invoice on its quotation to remove it.` });
+    }
 
     const putBack = (await dcStockReady()) && existing.stock_tracked && existing.status === 'CONFIRMED';
     const userId = putBack ? await resolveUserId(req.user) : null;

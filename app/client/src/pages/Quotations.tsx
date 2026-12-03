@@ -536,7 +536,7 @@ export default function Quotations() {
                       <td className="ts-muted font-mono text-[12px]" style={{ maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={q.items_part_nos || ''}>{q.items_part_nos || '—'}</td>
                       <td className="ts-r num">{money(q.total)}</td>
                       {isAdmin && <td className="ts-muted">{q.sales_engineer_name || '—'}</td>}
-                      <td><span className={`ts-st ts-${q.status}`}>{quotationStatusLabel(q.status, q.pi_count)}</span></td>
+                      <td><span className={`ts-st ts-${q.status}`}>{quotationStatusLabel(q.status, q.pi_count, q)}</span></td>
                       <td className="ts-r">
                         <div className="ts-racts">
                           <Link to={`/quotations/${q.id}`} className="ts-btn ts-ghost ts-xs">View</Link>

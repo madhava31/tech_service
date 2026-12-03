@@ -529,6 +529,10 @@ export interface Quotation {
   sales_engineer_name?: string | null;
   /** How many performa invoices this quotation has (the status then shows "PI generated"). */
   pi_count?: number;
+  /** How many invoices are recorded (the status then shows "Invoiced"). */
+  invoice_count?: number;
+  /** The payments received so far (the status then shows "Partly paid", or "Paid" once it covers the total). */
+  paid_amount?: number;
   sales_engineer_code?: string | null;
   /** The sales people who worked on this quotation with their share of the sales target; empty with a single sales person. */
   sales_team?: { sales_engineer_id: number; name: string; code: string | null; share_percent: number; is_primary: boolean }[];
@@ -1064,6 +1068,8 @@ export interface PeriodTabData {
 export interface DashboardData {
   historicalRevenue: number;
   periodRevenue?: number;
+  /** 'payments': Revenue is the payments received in the range; 'sales': the imported sales history (before migration 004). */
+  revenueBasis?: 'payments' | 'sales';
   acceptedQuotationRevenue: number;
   monthlyTrend: { month: string; label?: string; total: number }[];
   trend?: { label: string; value: number; key?: string }[];
@@ -1494,10 +1500,16 @@ export const api = {
       return request<{ number: string; prefix?: string }>(`/quotations/next-number${qs}`);
     },
     payments: (id: number) => request<QuotationPaymentsData>(`/quotations/${id}/payments`),
-    recordPayment: (id: number, data: { amount: number; paid_on: string; mode?: string; reference?: string; note?: string }) =>
-      request<QuotationPaymentsData>(`/quotations/${id}/payments`, { method: 'POST', body: JSON.stringify(data) }),
-    deletePayment: (id: number, paymentId: number) =>
-      request<QuotationPaymentsData>(`/quotations/${id}/payments/${paymentId}`, { method: 'DELETE' }),
+    recordPayment: async (id: number, data: { amount: number; paid_on: string; mode?: string; reference?: string; note?: string }) => {
+      const res = await request<QuotationPaymentsData>(`/quotations/${id}/payments`, { method: 'POST', body: JSON.stringify(data) });
+      clearCache('quotations'); // the list shows "Partly paid" / "Paid" at once
+      return res;
+    },
+    deletePayment: async (id: number, paymentId: number) => {
+      const res = await request<QuotationPaymentsData>(`/quotations/${id}/payments/${paymentId}`, { method: 'DELETE' });
+      clearCache('quotations'); // the list status goes back from "Paid" at once
+      return res;
+    },
     create: async (data: Partial<Quotation> | QuotationModulePayload) => {
       const res = await request<Quotation>('/quotations', { method: 'POST', body: JSON.stringify(data) });
       clearCache('quotations');

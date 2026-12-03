@@ -295,7 +295,7 @@ export default function QuotationDetail() {
           <Link to="/quotations" className="ts-back">← Quotations</Link>
           <div className="flex items-center gap-3 flex-wrap">
             <h1>{quotation.number}</h1>
-            <span className={`ts-st ts-${quotation.status}`}>{quotationStatusLabel(quotation.status, quotation.pi_count)}</span>
+            <span className={`ts-st ts-${quotation.status}`}>{quotationStatusLabel(quotation.status, quotation.pi_count, quotation)}</span>
             {manual && <span className="ts-pill ts-up" title="A PO or PI typed in by hand, with no quotation before it">Manual order</span>}
           </div>
         </div>

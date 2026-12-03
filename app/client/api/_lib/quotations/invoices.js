@@ -12,6 +12,7 @@ import { recordStockOut, recordStockIn } from '../inventory/service.js';
 import { dcStockReady, applyOrderStock, previewInvoiceStock, shareOverLines, sentNotInvoiced } from '../stock/orderStock.js';
 import { todayIST } from '../inventory/movementReport.js';
 import { SerialError, serialsReady, trackedProducts, planInvoiceSerials, assignInvoiceSerials, releaseInvoiceSerials, serialsInStock } from '../inventory/serials.js';
+import { addInvoiceReport, removeInvoiceReport } from '../sales/invoiceReports.js';
 
 export const INVOICE_COLUMNS = {
   quotation_invoice: ['id', 'quotation_id', 'invoice_number', 'invoice_date', 'payment_due_date', 'notes', 'created_by_user_id', 'created_at'],
@@ -409,7 +410,10 @@ export async function createInvoice(req, res) {
       if (err?.code === '23505') return res.status(409).json({ error: `Invoice ${parsed.invoice_number} is already recorded for this quotation` });
       throw err;
     }
+    // The invoice also shows in Sale Reports (a confirmed report that does not move stock again). Never fails the invoice.
+    const saleReport = await addInvoiceReport(invoiceId, req.user);
     res.status(201).json({
+      sale_report_number: saleReport,
       id: invoiceId,
       invoice_number: parsed.invoice_number,
       quotation_po_id: po ? Number(po.id) : null,
@@ -463,6 +467,8 @@ export async function deleteInvoice(req, res) {
     if (!inv) return res.status(404).json({ error: 'Invoice not found' });
     const userId = await resolveUserId(req.user);
     await db.transaction(async () => {
+      // The sale report made from this invoice goes with it.
+      await removeInvoiceReport(Number(req.params.id), inv.invoice_number);
       if (orderRule && inv.stock_tracked) {
         // Migration 024: the order keeps what its other papers (a delivery challan, a sale report) still need out;
         // only the rest comes back.

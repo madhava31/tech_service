@@ -15,6 +15,7 @@ import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceSto
 import { resolveUserId } from '../db/inventorySchema.js';
 import { dcStockReady, applyOrderStock } from '../stock/orderStock.js';
 import { releaseInvoiceSerials } from '../inventory/serials.js';
+import { removeQuotationInvoiceReports } from '../sales/invoiceReports.js';
 import { NEGOTIATION, ALL_STATUSES, EDITABLE_STATUSES, MODULE_EDITABLE_STATUSES, statusChangeError, takeRevisionSnapshot, dropUnchangedRevision, listRevisions } from '../quotations/negotiation.js';
 import { requireSalesTeam, getSalesTeam, saveSalesTeam, validateTeam, setTeamFromIds, salesTeamReady } from '../quotations/salesTeam.js';
 import { defaultTerms, saveCustomTerms, storedTerms } from '../quotations/terms.js';
@@ -57,6 +58,18 @@ export function seriesPattern(value) {
   const prefix = typeof value === 'string' ? value.trim() : '';
   if (!/^[A-Za-z0-9_-]{1,20}$/.test(prefix)) return null;
   return `^${prefix}([^A-Za-z]|$)`;
+}
+
+/**
+ * How far a quotation has gone after the PI: how many invoices it has (migration 012) and how much has been paid (migration
+ * 004), so its status can read "Invoiced", "Partly paid" or "Paid". Before those migrations the figures are 0.
+ */
+export async function progressColumns() {
+  const inv = await invoicesReady();
+  const pay = await paymentsReady();
+  return `,
+           ${inv ? '(SELECT COUNT(*) FROM quotation_invoice iv WHERE iv.quotation_id = q.id)::int' : '0'} AS invoice_count,
+           ${pay ? '(SELECT COALESCE(SUM(qp.amount), 0) FROM quotation_payment qp WHERE qp.quotation_id = q.id)::float8' : '0::float8'} AS paid_amount`;
 }
 
 const LIST_COLUMNS = `q.*, c.name AS company_name, e.name AS sales_engineer_name, u.username AS created_by_username,
@@ -404,12 +417,13 @@ router.get('/next-number', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
+    const progress = await progressColumns();
     const isPaginated = req.query.page !== undefined || req.query.pageSize !== undefined || req.query.paginated === 'true';
 
     if (!isPaginated) {
       const rows = await db
         .prepare(
-          `SELECT ${LIST_COLUMNS}
+          `SELECT ${LIST_COLUMNS}${progress}
            FROM quotation q
            JOIN company c ON c.id = q.company_id
            LEFT JOIN sales_engineer e ON e.id = q.sales_engineer_id
@@ -510,7 +524,7 @@ router.get('/', async (req, res) => {
     const itemsParams = [...params, pageSize, offset];
     const items = await db
       .prepare(
-        `SELECT ${LIST_COLUMNS}
+        `SELECT ${LIST_COLUMNS}${progress}
          FROM quotation q
          JOIN company c ON c.id = q.company_id
          LEFT JOIN sales_engineer e ON e.id = q.sales_engineer_id
@@ -628,7 +642,7 @@ router.get('/terms-defaults', async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const rawQuotation = await db
-      .prepare(`${QUOTATION_DETAIL_SELECT} WHERE q.id = ?`)
+      .prepare(`${QUOTATION_DETAIL_SELECT.replace('\n  FROM quotation q\n', `${await progressColumns()}\n  FROM quotation q\n`)} WHERE q.id = ?`)
       .get(req.params.id);
     if (!rawQuotation) return res.status(404).json({ error: 'Quotation not found' });
     const quotation = enrichQuotationFirm(await applyLetterhead(rawQuotation));
@@ -1117,6 +1131,9 @@ router.delete('/:id', async (req, res) => {
     }
 
     await db.transaction(async () => {
+      // The sale reports made automatically from its invoices go too (they never moved stock).
+      await removeQuotationInvoiceReports(Number(quotationId));
+
       // The invoices of this quotation go with it, so the stock they took out of the warehouse must come back first.
       if (orderRule) {
         const invoices = await db.prepare(`SELECT id FROM quotation_invoice WHERE quotation_id = ?`).all(quotationId);

@@ -163,13 +163,28 @@ router.get('/', async (req, res) => {
       receivedValue, 'q.total', 'dashboard'
     );
 
-    const monthlyTrend = await db
-      .prepare(
-        `SELECT substr(sale_date::text,1,7) AS month, SUM(total_amount) AS total
-         FROM sales_record WHERE needs_review = 0 AND sale_date IS NOT NULL${sale.sql}
-         GROUP BY month ORDER BY month`
-      )
-      .all(...sale.params);
+    // Revenue = the payments received (recorded on quotations with "Payment received"), by the date they were paid.
+    // Before migration 004 there is no payments table and the imported sales history is shown instead, as before.
+    const withPayments = await paymentsReady();
+    const paid = rangeAnd('paid_on', range);
+    const paymentsTotal = withPayments
+      ? Number((await db.prepare(`SELECT COALESCE(SUM(amount), 0)::float8 AS t FROM quotation_payment WHERE 1=1${paid.sql}`).get(...paid.params)).t)
+      : null;
+    const monthlyTrend = withPayments
+      ? (await db
+          .prepare(
+            `SELECT substr(paid_on::text,1,7) AS month, SUM(amount)::float8 AS total
+               FROM quotation_payment WHERE 1=1${paid.sql}
+              GROUP BY month ORDER BY month`
+          )
+          .all(...paid.params)).map((r) => ({ month: r.month, total: Number(r.total) }))
+      : await db
+          .prepare(
+            `SELECT substr(sale_date::text,1,7) AS month, SUM(total_amount) AS total
+             FROM sales_record WHERE needs_review = 0 AND sale_date IS NOT NULL${sale.sql}
+             GROUP BY month ORDER BY month`
+          )
+          .all(...sale.params);
 
     const topCompanies = await db
       .prepare(
@@ -202,7 +217,8 @@ router.get('/', async (req, res) => {
 
     res.json({
       historicalRevenue: salesTotal,
-      periodRevenue: salesTotal,
+      periodRevenue: withPayments ? paymentsTotal : salesTotal,
+      revenueBasis: withPayments ? 'payments' : 'sales',
       acceptedQuotationRevenue: quotationTotal,
       monthlyTrend,
       topCompanies,
