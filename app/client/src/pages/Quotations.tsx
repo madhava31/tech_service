@@ -366,12 +366,12 @@ export default function Quotations() {
     { name: 'All', key: '' },
     { name: 'Draft', key: 'draft' },
     { name: 'Sent', key: 'sent' },
-    { name: 'Negotiation', key: 'negotiation' },
     { name: 'PO received', key: 'accepted' },
     { name: 'PI generated', key: 'pi_generated' },
     { name: 'Invoiced', key: 'invoiced' },
     { name: 'Partly paid', key: 'partly_paid' },
     { name: 'Paid', key: 'paid' },
+    { name: 'Negotiation', key: 'negotiation' },
     { name: 'Rejected', key: 'rejected' },
   ];
   const cols = (isSelectionMode ? 1 : 0) + (isAdmin ? 8 : 7);
