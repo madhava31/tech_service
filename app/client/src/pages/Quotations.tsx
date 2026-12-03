@@ -9,7 +9,7 @@ import { ChevronDown, ChevronUp, Search, X, Filter, RotateCcw, Trash2, Loader2, 
 import { Seg } from '../components/ds/Seg';
 import { ExportQuotationsModal } from '../components/ExportQuotationsModal';
 import { fmtDay } from '../components/ds/format';
-import { quotationStatusLabel } from '../lib/quotationStatus';
+import { quotationStatusLabel, quotationStage, quotationStageClass } from '../lib/quotationStatus';
 import { seriesOptions, BASE_SERIES, type SeriesOption } from '../lib/quotationSeries';
 
 const PAGE_SIZE = 25;
@@ -368,6 +368,10 @@ export default function Quotations() {
     { name: 'Sent', key: 'sent' },
     { name: 'Negotiation', key: 'negotiation' },
     { name: 'PO received', key: 'accepted' },
+    { name: 'PI generated', key: 'pi_generated' },
+    { name: 'Invoiced', key: 'invoiced' },
+    { name: 'Partly paid', key: 'partly_paid' },
+    { name: 'Paid', key: 'paid' },
     { name: 'Rejected', key: 'rejected' },
   ];
   const cols = (isSelectionMode ? 1 : 0) + (isAdmin ? 8 : 7);
@@ -536,7 +540,7 @@ export default function Quotations() {
                       <td className="ts-muted font-mono text-[12px]" style={{ maxWidth: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={q.items_part_nos || ''}>{q.items_part_nos || '—'}</td>
                       <td className="ts-r num">{money(q.total)}</td>
                       {isAdmin && <td className="ts-muted">{q.sales_engineer_name || '—'}</td>}
-                      <td><span className={`ts-st ts-${q.status}`}>{quotationStatusLabel(q.status, q.pi_count, q)}</span></td>
+                      <td><span className={`ts-st ${quotationStageClass(quotationStage(q.status, q.pi_count, q))}`}>{quotationStatusLabel(q.status, q.pi_count, q)}</span></td>
                       <td className="ts-r">
                         <div className="ts-racts">
                           <Link to={`/quotations/${q.id}`} className="ts-btn ts-ghost ts-xs">View</Link>

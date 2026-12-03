@@ -6,6 +6,7 @@ import { sendRouteError } from '../http/errors.js';
 import { poReceivedReady } from '../quotations/poReceived.js';
 import { revisionsReady } from '../quotations/negotiation.js';
 import { dayFirstDates } from '../export/excelDates.js';
+import { stageSql, isAfterPoStage } from '../quotations/stage.js';
 
 const router = Router();
 
@@ -438,7 +439,8 @@ export async function buildQuotationExport(query, scope = {}) {
     const params = [];
 
     if (status && status !== 'all') {
-      sql += ` AND q.status = ?`;
+      // PO received, PI generated, Invoiced, Partly paid and Paid are stages after the PO: the same rule as the list.
+      sql += status === 'accepted' || isAfterPoStage(status) ? ` AND ${await stageSql()} = ?` : ` AND q.status = ?`;
       params.push(status);
     }
     if (branchId) {

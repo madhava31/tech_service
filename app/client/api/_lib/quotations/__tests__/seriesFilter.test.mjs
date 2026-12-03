@@ -80,7 +80,7 @@ describe('GET /api/quotations with series', () => {
       assert.equal(placeholders(x), x.p.length, 'placeholders match the parameters');
     }
     const st = stageQuery();
-    assert.match(st.q, /WHERE number ~\* \?/);
+    assert.match(st.q, /WHERE q\.number ~\* \?/);
     assert.deepEqual(st.p, ['^TSQOT([^A-Za-z]|$)']);
     assert.equal(r.body.stageCounts.All, 2);
     assert.equal(r.body.total, 2);
@@ -89,7 +89,7 @@ describe('GET /api/quotations with series', () => {
   test('without a series nothing changes: no number filter anywhere', async () => {
     await list('');
     assert.ok(![listQuery(), countQuery(), stageQuery()].some((x) => /number ~\*/.test(x.q)));
-    assert.doesNotMatch(stageQuery().q, /WHERE/);
+    assert.doesNotMatch(stageQuery().q, /FROM quotation q WHERE/, 'no filter on the quotations themselves');
   });
 
   test('a series together with other filters, and a staff user sees only their own quotations', async () => {
@@ -100,8 +100,19 @@ describe('GET /api/quotations with series', () => {
     assert.match(x.q, /q\.status = \?/);
     assert.equal(placeholders(x), x.p.length);
     const st = stageQuery();
-    assert.match(st.q, /WHERE created_by_user_id = \? AND number ~\* \?/);
+    assert.match(st.q, /WHERE q\.created_by_user_id = \? AND q\.number ~\* \?/);
     assert.deepEqual(st.p, [5, '^TSAPQOT([^A-Za-z]|$)']);
+  });
+
+  test('the stages after the PO (Paid, Invoiced, ...) filter by the stage, not by the stored status', async () => {
+    const r = await list('&status=paid');
+    assert.equal(r.status, 200);
+    const x = listQuery();
+    assert.doesNotMatch(x.q, /q\.status = \?/);
+    assert.match(x.q, /THEN 'paid'.*END\) = \?/);
+    assert.ok(x.p.includes('paid'));
+    assert.equal(placeholders(x), x.p.length);
+    for (const k of ['PO received', 'PI generated', 'Invoiced', 'Partly paid', 'Paid']) assert.ok(k in r.body.stageCounts, k);
   });
 
   test('a bad series value is ignored, not an error', async () => {

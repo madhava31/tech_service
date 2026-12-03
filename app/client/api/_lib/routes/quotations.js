@@ -16,6 +16,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { dcStockReady, applyOrderStock } from '../stock/orderStock.js';
 import { releaseInvoiceSerials } from '../inventory/serials.js';
 import { removeQuotationInvoiceReports } from '../sales/invoiceReports.js';
+import { stageSql, isAfterPoStage } from '../quotations/stage.js';
 import { NEGOTIATION, ALL_STATUSES, EDITABLE_STATUSES, MODULE_EDITABLE_STATUSES, statusChangeError, takeRevisionSnapshot, dropUnchangedRevision, listRevisions } from '../quotations/negotiation.js';
 import { requireSalesTeam, getSalesTeam, saveSalesTeam, validateTeam, setTeamFromIds, salesTeamReady } from '../quotations/salesTeam.js';
 import { defaultTerms, saveCustomTerms, storedTerms } from '../quotations/terms.js';
@@ -477,8 +478,10 @@ router.get('/', async (req, res) => {
       params.push(seriesRe);
     }
 
+    // The stage (PO received, PI generated, Invoiced, Partly paid, Paid) follows the furthest step after the PO.
+    const stage = await stageSql();
     if (status && status !== 'all' && status !== '') {
-      whereClauses.push(`q.status = ?`);
+      whereClauses.push(status === 'accepted' || isAfterPoStage(status) ? `${stage} = ?` : `q.status = ?`);
       params.push(status);
     }
     if (numTerm) {
@@ -536,15 +539,16 @@ router.get('/', async (req, res) => {
       .all(...itemsParams);
 
     // Global stage counts aggregated in database
-    const stageCounts = { All: 0, Draft: 0, Sent: 0, Negotiation: 0, Accepted: 0, 'PO received': 0, Rejected: 0 };
+    const stageCounts = { All: 0, Draft: 0, Sent: 0, Negotiation: 0, Accepted: 0, 'PO received': 0, 'PI generated': 0, Invoiced: 0, 'Partly paid': 0, Paid: 0, Rejected: 0 };
     // The stage counts follow the chosen number series (and the user's own quotations when not an admin), nothing else.
     const countWhere = [];
     const countParams = [];
-    if (!isAdmin(req)) { countWhere.push('created_by_user_id = ?'); countParams.push(req.user.id); }
-    if (seriesRe) { countWhere.push('number ~* ?'); countParams.push(seriesRe); }
+    if (!isAdmin(req)) { countWhere.push('q.created_by_user_id = ?'); countParams.push(req.user.id); }
+    if (seriesRe) { countWhere.push('q.number ~* ?'); countParams.push(seriesRe); }
     const globalCountRows = await db
-      .prepare(`SELECT status, COUNT(*) AS count FROM quotation ${countWhere.length ? `WHERE ${countWhere.join(' AND ')}` : ''} GROUP BY status`)
+      .prepare(`SELECT status, COUNT(*) AS count FROM (SELECT ${stage} AS status FROM quotation q ${countWhere.length ? `WHERE ${countWhere.join(' AND ')}` : ''}) s GROUP BY status`)
       .all(...countParams);
+    const AFTER_PO_NAMES = { pi_generated: 'PI generated', invoiced: 'Invoiced', partly_paid: 'Partly paid', paid: 'Paid' };
     let totalAll = 0;
     for (const r of globalCountRows) {
       const c = Number(r.count || 0);
@@ -552,8 +556,11 @@ router.get('/', async (req, res) => {
       if (r.status === 'draft') stageCounts.Draft = c;
       else if (r.status === 'sent') stageCounts.Sent = c;
       else if (r.status === NEGOTIATION) stageCounts.Negotiation = c;
-      else if (r.status === 'accepted') { stageCounts.Accepted = c; stageCounts['PO received'] = c; }
+      else if (r.status === 'accepted') stageCounts['PO received'] = c;
+      else if (AFTER_PO_NAMES[r.status]) stageCounts[AFTER_PO_NAMES[r.status]] = c;
       else if (r.status === 'rejected') stageCounts.Rejected = c;
+      // "Accepted" keeps its old meaning for older screens: every quotation with a PO, whatever came after.
+      if (r.status === 'accepted' || AFTER_PO_NAMES[r.status]) stageCounts.Accepted += c;
     }
     stageCounts.All = totalAll;
 

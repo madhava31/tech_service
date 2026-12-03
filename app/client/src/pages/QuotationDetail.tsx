@@ -11,7 +11,7 @@ import { EditPoReceivedModal } from '../components/EditPoReceivedModal';
 import { dispatchState } from '../lib/dispatch';
 import { PIEditModal } from '../components/PIEditModal';
 import { NegotiateModal } from '../components/NegotiateModal';
-import { quotationStatusLabel } from '../lib/quotationStatus';
+import { quotationStatusLabel, quotationStage, quotationStageClass } from '../lib/quotationStatus';
 import { isManualOrderNumber } from '../lib/manualOrder';
 import { useAuth } from '../auth';
 import { fmtDay } from '../components/ds/format';
@@ -295,7 +295,7 @@ export default function QuotationDetail() {
           <Link to="/quotations" className="ts-back">← Quotations</Link>
           <div className="flex items-center gap-3 flex-wrap">
             <h1>{quotation.number}</h1>
-            <span className={`ts-st ts-${quotation.status}`}>{quotationStatusLabel(quotation.status, quotation.pi_count, quotation)}</span>
+            <span className={`ts-st ${quotationStageClass(quotationStage(quotation.status, quotation.pi_count, quotation))}`}>{quotationStatusLabel(quotation.status, quotation.pi_count, quotation)}</span>
             {manual && <span className="ts-pill ts-up" title="A PO or PI typed in by hand, with no quotation before it">Manual order</span>}
           </div>
         </div>

@@ -6,7 +6,7 @@ process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
 const { default: db } = await import('../../db/index.js');
 const reports = await import('../../sales/invoiceReports.js');
 const { reportFigures, isInvoiceReport, addInvoiceReport, removeInvoiceReport, syncInvoiceReports } = reports;
-const { quotationStatusLabel } = await import('../../../../src/lib/quotationStatus.ts');
+const { quotationStatusLabel, quotationStage, quotationStageClass } = await import('../../../../src/lib/quotationStatus.ts');
 
 // Every column the code checks for, so the schema checks pass.
 const COLUMNS = {
@@ -144,6 +144,14 @@ describe('quotation status after the PO', () => {
     assert.equal(quotationStatusLabel('accepted', 1, { invoice_count: 1, paid_amount: 400, total: 1000 }), 'Partly paid');
     assert.equal(quotationStatusLabel('accepted', 1, { invoice_count: 1, paid_amount: 1000, total: 1000 }), 'Paid');
     assert.equal(quotationStatusLabel('accepted', 0, { invoice_count: 0, paid_amount: 999.6, total: 1000 }), 'Paid', 'rounding within 50 paise');
+  });
+
+  test('each stage after the PO has its own chip class (its own colour); the others keep theirs', () => {
+    assert.equal(quotationStage('accepted', 1, { invoice_count: 1, paid_amount: 1000, total: 1000 }), 'paid');
+    assert.equal(quotationStageClass('paid'), 'ts-q_paid');
+    assert.equal(quotationStageClass('invoiced'), 'ts-q_invoiced');
+    assert.equal(quotationStageClass('accepted'), 'ts-accepted');
+    assert.equal(quotationStageClass('draft'), 'ts-draft');
   });
 
   test('other statuses are unchanged', () => {

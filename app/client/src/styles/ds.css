@@ -303,6 +303,12 @@ textarea.ts-fi{resize:vertical; min-height:100px; line-height:1.5}
 .ts-st.ts-accepted::before,.ts-st.ts-po_created::before,.ts-st.ts-pi_created::before{background:rgb(var(--good))}
 .ts-st.ts-accepted,.ts-st.ts-po_created,.ts-st.ts-pi_created{background:rgb(var(--good-bg)); color:rgb(var(--good))}
 .ts-st.ts-rejected::before{background:rgb(var(--bad))} .ts-st.ts-rejected{background:rgb(var(--bad-bg)); color:rgb(var(--bad))}
+/* Quotation stages after the PO: each its own colour, so PO received, PI generated, Invoiced, Partly paid and Paid differ at a glance. */
+.ts-st.ts-q_pi_generated{background:rgb(var(--brand-blue) / 0.14); color:rgb(var(--brand-navy))} .ts-st.ts-q_pi_generated::before{background:rgb(var(--brand-blue))}
+.ts-st.ts-q_invoiced{background:rgb(var(--brand-orange) / 0.14); color:rgb(var(--brand-orange))} .ts-st.ts-q_invoiced::before{background:rgb(var(--brand-orange))}
+.ts-st.ts-q_partly_paid{background:rgb(var(--warn-bg)); color:rgb(var(--warn))} .ts-st.ts-q_partly_paid::before{background:rgb(var(--warn))}
+.ts-st.ts-q_paid{background:rgb(var(--good)); color:rgb(var(--on-accent)); font-weight:600} .ts-st.ts-q_paid::before{background:rgb(var(--on-accent))}
+:root.dark .ts-st.ts-q_pi_generated{color:rgb(var(--brand-blue))}
 .ts-iconx{border:0; background:none; cursor:pointer}
 .ts-tbl tr.ts-picked td{background:rgb(var(--tile))}
 .ts-filters{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; padding:16px 0 4px; border-bottom:1px solid rgb(var(--line-rgb) / .07); animation:fadeUp .35s var(--out) both}
