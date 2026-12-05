@@ -31,8 +31,10 @@ export default function CompanyTrendLineChart({
 
   const money = (value: number) => `₹${Number(value).toLocaleString('en-IN')}`;
 
-  // One period only: a line has nothing to connect, so show each product as a bar with its amount written on it.
-  if (data.length === 1) {
+  // Sales in one period only (the other periods are 0): a line has nothing to connect, so show each product as a bar with
+  // its amount written on it.
+  const periodsWithSales = data.filter((row) => series.some((item) => Number(row[item.key]) > 0)).length;
+  if (periodsWithSales <= 1) {
     return (
       <div className="h-[320px] w-full">
         <ResponsiveContainer width="100%" height="100%">
@@ -52,7 +54,7 @@ export default function CompanyTrendLineChart({
             <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
             {series.map((item) => (
               <Bar key={item.key} dataKey={item.key} name={item.label} fill={item.color} radius={[6, 6, 0, 0]} maxBarSize={72}>
-                <LabelList dataKey={item.key} position="top" formatter={money} style={{ fill: 'rgb(var(--fg))', fontSize: 11, fontWeight: 600 }} />
+                <LabelList dataKey={item.key} position="top" formatter={(value: number) => (Number(value) > 0 ? money(value) : '')} style={{ fill: 'rgb(var(--fg))', fontSize: 11, fontWeight: 600 }} />
               </Bar>
             ))}
           </BarChart>

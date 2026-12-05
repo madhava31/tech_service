@@ -279,6 +279,17 @@ export default function Reports() {
       source: label,
       color: colors[index % colors.length],
     }));
+    // Every period of the years that have sales, also the ones with no sales (shown as 0): all 12 months, all 4 quarters,
+    // or each year, so the three views differ even when a company has bought in only one month.
+    const years = [...buckets.keys()].map((period) => Number(period.slice(0, 4)));
+    for (let year = Math.min(...years); year <= Math.max(...years); year++) {
+      const periods = trendGranularity === 'yearly'
+        ? [String(year)]
+        : trendGranularity === 'quarterly'
+        ? [1, 2, 3, 4].map((q) => `${year} Q${q}`)
+        : Array.from({ length: 12 }, (_, m) => `${year}-${String(m + 1).padStart(2, '0')}`);
+      for (const period of periods) if (!buckets.has(period)) buckets.set(period, new Map());
+    }
     const data = [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([period, values]) => {
       const point: Record<string, string | number> = { period };
       products.forEach((product) => { point[product.key] = values.get(product.source) || 0; });
