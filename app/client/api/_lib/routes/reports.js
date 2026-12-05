@@ -2,6 +2,7 @@ import { Router } from 'express';
 import ExcelJS from 'exceljs';
 import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
+import { CUSTOMER_SALE_LINES } from '../customers/orders.js';
 
 const router = Router();
 
@@ -36,7 +37,7 @@ router.get('/companies/:name/history', async (req, res) => {
     const rows = await db
       .prepare(
         `SELECT sale_date, invoice_no, po_no, part_no, product_description, price, qty, total_amount
-         FROM sales_record WHERE needs_review = 0 AND company_name = ?
+         FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0 AND company_name = ?
          ORDER BY sale_date`
       )
       .all(req.params.name);
@@ -159,7 +160,7 @@ router.get('/company-yearly', async (req, res) => {
     const products = await db
       .prepare(
         `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount) AS total
-         FROM sales_record WHERE needs_review = 0 AND company_name = ?
+         FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0 AND company_name = ?
          GROUP BY part_no ORDER BY total DESC LIMIT 10`
       )
       .all(company);
@@ -171,7 +172,7 @@ router.get('/company-yearly', async (req, res) => {
     const rows = await db
       .prepare(
         `SELECT part_no, substr(sale_date::text,1,4) AS year, SUM(total_amount) AS total
-         FROM sales_record
+         FROM ${CUSTOMER_SALE_LINES} sl
          WHERE needs_review = 0 AND company_name = ? AND sale_date IS NOT NULL AND part_no IN (${placeholders})
          GROUP BY part_no, year`
       )
