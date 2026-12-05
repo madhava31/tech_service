@@ -4,13 +4,13 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { buildQuotationExport, exportColumnsFor, expandToProductRows } = await import('../../routes/export.js');
+const { buildQuotationExport, exportColumnsFor, expandToProductRows, packagePriceOnFirstRow } = await import('../../routes/export.js');
 const { default: db } = await import('../../db/index.js');
 const { default: ExcelJS } = await import('exceljs');
 
 const QUOTES = [
-  { _id: 2, quotation_number: 'Q-2', quotation_date: '2026-11-18', customer_name: 'Laurus Labs', contact_person: 'Ravi', contact_phone: '99', contact_email: 'r@l.com', status: 'sent', total_amount: 1180 },
-  { _id: 1, quotation_number: 'Q-1', quotation_date: '2026-11-17', customer_name: 'No Items Ltd', contact_person: 'N', contact_phone: '1', contact_email: 'n@x.com', status: 'sent', total_amount: 0 },
+  { _id: 2, quotation_number: 'Q-2', quotation_date: '2026-11-18', customer_name: 'Laurus Labs', contact_person: 'Ravi', contact_phone: '99', contact_email: 'r@l.com', status: 'sent', total_amount: 1180, quotation_type: 'Standard', _lump_sum: false, _package_price: 1000 },
+  { _id: 1, quotation_number: 'Q-1', quotation_date: '2026-11-17', customer_name: 'No Items Ltd', contact_person: 'N', contact_phone: '1', contact_email: 'n@x.com', status: 'sent', total_amount: 666053, quotation_type: 'Instrument', _lump_sum: true, _package_price: 564452 },
 ];
 const ITEMS = [
   { _qid: 2, part_no: 'P-1', item_description: 'Vial', hsn_code: '7017', item_qty: 2, list_price: 500, price_after_discount: 450, line_total: 900 },
@@ -43,8 +43,8 @@ describe('column order', () => {
     // (a clean sheet without layout=2 is an old live link; checked below) — here the download layout:
     const dl = await sheet({});
     const header = dl.find((r) => r[0] === 'Date');
-    assert.deepEqual(header.slice(0, 14), [
-      'Date', 'Quotation No', 'Company Name', 'Part Number', 'Description', 'HSN Code', 'Quantity',
+    assert.deepEqual(header.slice(0, 15), [
+      'Date', 'Quotation No', 'Quotation Type', 'Company Name', 'Part Number', 'Description', 'HSN Code', 'Quantity',
       'List Price (₹)', 'Discount', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name', 'Phone Number', 'Email ID',
     ]);
     assert.ok(header.includes('Sales Engineer') && header.includes('Status') && header.includes('Total Value (₹)'), 'the rest follows');
@@ -68,9 +68,28 @@ describe('one row per product', () => {
     const lump = rows.find((r) => r[0] === 'Q-1');
     assert.equal(lump[1], 'L-1');
     assert.equal(lump[2], 1, 'the quantity is kept');
-    assert.deepEqual(lump.slice(3, 7).map((v) => v ?? ''), ['', '', '', ''], 'no list price, discount, price after discount or total price');
+    assert.deepEqual(lump.slice(3, 6).map((v) => v ?? ''), ['', '', ''], 'no list price, discount or price after discount');
+    assert.equal(lump[6], 564452, 'the overall price (before GST) is in Total Price on its first product row');
     const normal = rows.find((r) => r[0] === 'Q-2' && r[1] === 'P-1');
     assert.equal(normal[3], 500, 'a normal quotation keeps its prices');
+  });
+
+  test('Quotation Type tells instrument and standard quotations apart', async () => {
+    const rows = await sheet({ layout: '2', columns: 'quotation_number,quotation_type,part_no' }, { clean: true });
+    assert.deepEqual(rows[0], ['Quotation No', 'Quotation Type', 'Part Number']);
+    assert.equal(rows.find((r) => r[0] === 'Q-1')[1], 'Instrument');
+    assert.ok(rows.filter((r) => r[0] === 'Q-2').every((r) => r[1] === 'Standard'));
+  });
+
+  test('an instrument quotation: overall price on the first product row only, so summing Total Price stays correct', () => {
+    const items = packagePriceOnFirstRow([
+      { part_no: 'A', list_price: 10, item_discount: { percent: 5 }, price_after_discount: 9, line_total: 9 },
+      { part_no: 'B', list_price: 20, item_discount: null, price_after_discount: 20, line_total: 20 },
+      { part_no: 'C', list_price: 30, item_discount: null, price_after_discount: 30, line_total: 30 },
+    ], 564452);
+    assert.deepEqual(items.map((i) => i.line_total), [564452, null, null]);
+    assert.ok(items.every((i) => i.list_price === null && i.item_discount === null && i.price_after_discount === null));
+    assert.deepEqual(items.map((i) => i.part_no), ['A', 'B', 'C'], 'every product keeps its row');
   });
 
   test('without product columns the sheet stays one row per quotation', async () => {

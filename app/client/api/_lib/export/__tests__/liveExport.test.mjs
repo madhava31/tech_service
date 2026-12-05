@@ -201,3 +201,87 @@ describe('key management', () => {
     } finally { await srv.close(); }
   });
 });
+
+describe('columns saved with a link (migration 026)', async () => {
+  const { cleanColumns } = await import('../liveExport.js');
+  const VALID = ['quotation_date', 'quotation_number', 'quotation_type', 'customer_name', 'status'];
+
+  test('only real columns are kept, without repeats, in the order given', () => {
+    assert.deepEqual(cleanColumns(['quotation_number', 'nope', ' status ', 'quotation_number', 7], VALID), ['quotation_number', 'status']);
+    assert.deepEqual(cleanColumns('quotation_date,customer_name', VALID), ['quotation_date', 'customer_name']);
+    assert.deepEqual(cleanColumns(undefined, VALID), []);
+  });
+
+  test('the feed uses the saved columns instead of the ones in the address; a link without saved columns keeps its address', async () => {
+    const SAVED = generateKey(), OLD = generateKey();
+    const rows = { [hashKey(SAVED)]: { id: 1, user_id: 10, role: 'admin', columns: 'quotation_number,status' }, [hashKey(OLD)]: { id: 2, user_id: 10, role: 'admin', columns: null } };
+    const built = [];
+    const app = express();
+    app.get('/q.xlsx', createFeedHandler({
+      store: { findActive: async (h) => rows[h] || null, touch: async () => {} },
+      build: async (query) => { built.push(query); return { buffer: Buffer.from('x'), filename: 'f.xlsx' }; },
+      send: (res, b) => res.send(b),
+      limiter: createFailLimiter(),
+    }));
+    const srv = await serve(app);
+    try {
+      await fetch(`${srv.base}/q.xlsx?key=${SAVED}&columns=customer_name`);
+      await fetch(`${srv.base}/q.xlsx?key=${OLD}&columns=customer_name&layout=2`);
+      assert.deepEqual(built[0], { columns: 'quotation_number,status', layout: '2' });
+      assert.deepEqual(built[1], { columns: 'customer_name', layout: '2' });
+    } finally { await srv.close(); }
+  });
+
+  function app({ ready = true } = {}) {
+    const keys = [];
+    const store = {
+      columnsReady: async () => ready,
+      async list(uid) { return keys.filter((k) => k.user_id === uid); },
+      async countActive(uid) { return keys.filter((k) => k.user_id === uid && !k.revoked_at).length; },
+      async create({ userId, label, hash, hint, columns }) { const k = { id: keys.length + 1, user_id: userId, label, key_hash: hash, hint, columns, revoked_at: null }; keys.push(k); return k; },
+      async setColumns(id, uid, isAdmin, columns) { const k = keys.find((x) => x.id === id && !x.revoked_at && (isAdmin || x.user_id === uid)); if (!k) return false; k.columns = columns; return true; },
+    };
+    const h = createKeyHandlers({ store, validKeys: VALID });
+    const a = express();
+    a.use(express.json());
+    a.use((req, res, next) => { req.user = { id: Number(req.get('x-uid') || 10), role: 'staff' }; next(); });
+    a.get('/', h.list); a.post('/', h.create); a.patch('/:id', h.setColumns);
+    return { a, keys };
+  }
+  const call = (base, method, path, body, uid = '10') => fetch(`${base}/${path}`, { method, headers: { 'content-type': 'application/json', 'x-uid': uid }, body: body ? JSON.stringify(body) : undefined });
+
+  test('a new link saves its columns; they can be changed later, only by its owner', async () => {
+    const { a, keys } = app();
+    const srv = await serve(a);
+    try {
+      const c = await (await call(srv.base, 'POST', '', { label: 'Laptop', columns: ['status', 'bogus', 'quotation_number'] })).json();
+      assert.equal(c.columns_saved, true);
+      assert.deepEqual(c.columns, ['status', 'quotation_number']);
+      assert.equal(keys[0].columns, 'status,quotation_number');
+      assert.equal((await call(srv.base, 'POST', '', { label: 'x', columns: ['bogus'] })).status, 400, 'no real column');
+
+      assert.equal((await call(srv.base, 'PATCH', '1', { columns: ['customer_name', 'quotation_type'] })).status, 200);
+      assert.equal(keys[0].columns, 'customer_name,quotation_type');
+      assert.equal((await call(srv.base, 'PATCH', '1', { columns: [] })).status, 400);
+      assert.equal((await call(srv.base, 'PATCH', '1', { columns: ['status'] }, '99')).status, 404, "another user's link");
+      assert.equal((await call(srv.base, 'PATCH', 'abc', { columns: ['status'] })).status, 400);
+
+      const list = await (await call(srv.base, 'GET', '')).json();
+      assert.equal(list.columns_saved, true);
+      assert.deepEqual(list.keys[0].columns, ['customer_name', 'quotation_type']);
+    } finally { await srv.close(); }
+  });
+
+  test('without migration 026 a link is still created (columns stay in its address) and changing columns says what is missing', async () => {
+    const { a, keys } = app({ ready: false });
+    const srv = await serve(a);
+    try {
+      const c = await (await call(srv.base, 'POST', '', { label: 'Laptop', columns: ['status'] })).json();
+      assert.equal(c.columns_saved, false);
+      assert.equal(keys[0].columns, null);
+      const r = await call(srv.base, 'PATCH', '1', { columns: ['status'] });
+      assert.equal(r.status, 503);
+      assert.match((await r.json()).error, /migration 026/);
+    } finally { await srv.close(); }
+  });
+});

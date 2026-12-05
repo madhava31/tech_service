@@ -7,12 +7,40 @@ const STORAGE_KEY = 'technicon_quotation_export_columns.v2';
 
 type Col = { key: string; label: string; default: boolean; po: boolean };
 
+/** The column checkboxes with Select all / Default / Clear, used by the Download tab and the live link. */
+function ColumnPicker({ cols, picked, setPicked }: { cols: Col[]; picked: Set<string>; setPicked: (next: Set<string>) => void }) {
+  const toggle = (key: string) => {
+    const next = new Set(picked);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    setPicked(next);
+  };
+  return (
+    <>
+      <div className="flex gap-2">
+        <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set(cols.map((c) => c.key)))}>Select all</button>
+        <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set(cols.filter((c) => c.default).map((c) => c.key)))}>Default</button>
+        <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set())}>Clear</button>
+      </div>
+      <div className="grid gap-x-4 gap-y-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
+        {cols.map((c) => (
+          <label key={c.key} className="flex cursor-pointer items-center gap-2 text-[13px] text-fg">
+            <input type="checkbox" checked={picked.has(c.key)} onChange={() => toggle(c.key)} />
+            <span>{c.label}</span>
+          </label>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /**
  * "Export to Excel" window.
  *   Download: tick the columns you need; only those are in the file. A quotation that has received a PO is a
  *   full green row with its PO number. The choice is remembered.
  *   Live link: a private link that Excel's "Get Data > From Web" reads, so the sheet refreshes from the ERP
  *   by itself. The key in the link is shown once; only its hash is stored, and it can be revoked at any time.
+ *   The link has its own columns. With migration 026 they are saved with the link and can be changed later
+ *   (Edit columns); Excel shows the new columns on its next refresh. Without it they are written into the link.
  */
 export function ExportQuotationsModal({ status, onClose }: { status?: string; onClose: () => void }) {
   const [cols, setCols] = useState<Col[] | null>(null);
@@ -28,6 +56,11 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
   const [label, setLabel] = useState('');
   const [creating, setCreating] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null); // shown once, never stored in the browser
+  const [newKeySaved, setNewKeySaved] = useState(false); // the new link's columns are saved with it (short link)
+  const [columnsSaved, setColumnsSaved] = useState(false); // migration 026: columns can be saved with a link
+  const [livePicked, setLivePicked] = useState<Set<string>>(new Set()); // the columns of a new link
+  const [editing, setEditing] = useState<{ id: number; label: string; picked: Set<string> } | null>(null);
+  const [savingColumns, setSavingColumns] = useState(false);
 
   useEffect(() => {
     api.export
@@ -43,6 +76,7 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
         const keySet = new Set(r.columns.map((c) => c.key));
         const start = saved && saved.some((k) => keySet.has(k)) ? saved.filter((k) => keySet.has(k)) : r.columns.filter((c) => c.default).map((c) => c.key);
         setPicked(new Set(start));
+        setLivePicked(new Set(start));
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the columns.'));
   }, []);
@@ -50,7 +84,7 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
   const loadKeys = useCallback(() => {
     api.export.keys
       .list()
-      .then((r) => { setKeys(r.keys); setMaxActive(r.max_active); setLiveUnavailable(false); })
+      .then((r) => { setKeys(r.keys); setMaxActive(r.max_active); setColumnsSaved(!!r.columns_saved); setLiveUnavailable(false); })
       .catch(() => { setKeys([]); setLiveUnavailable(true); });
   }, []);
   useEffect(() => { loadKeys(); }, [loadKeys]);
@@ -61,12 +95,9 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const toggle = (key: string) => setPicked((prev) => {
-    const next = new Set(prev);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    return next;
-  });
-  const orderedPicked = () => (cols || []).filter((c) => picked.has(c.key)).map((c) => c.key);
+  // The ticked columns in the catalogue order (the order of the sheet).
+  const inOrder = (set: Set<string>) => (cols || []).filter((c) => set.has(c.key)).map((c) => c.key);
+  const orderedPicked = () => inOrder(picked);
 
   function download() {
     if (!cols || picked.size === 0) return setError('Tick at least one column.');
@@ -81,20 +112,22 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
     onClose();
   }
 
+  // A link whose columns are saved with it carries only the key; an older-style link carries its columns.
   const liveUrl = (key: string) => {
     const q = new URLSearchParams({ key, layout: '2' });
-    if (picked.size) q.set('columns', orderedPicked().join(','));
+    if (!newKeySaved && livePicked.size) q.set('columns', inOrder(livePicked).join(','));
     if (status) q.set('status', status);
     return `${window.location.origin}/api/export/live/quotations.xlsx?${q.toString()}`;
   };
 
   async function createKey() {
     if (!label.trim()) return setError('Give the link a name, for example "My laptop".');
-    if (picked.size === 0) return setError('Tick at least one column on the Download tab first.');
+    if (livePicked.size === 0) return setError('Tick at least one column for the link.');
     setError('');
     setCreating(true);
     try {
-      const r = await api.export.keys.create(label.trim());
+      const r = await api.export.keys.create(label.trim(), inOrder(livePicked));
+      setNewKeySaved(!!r.columns_saved);
       setNewKey(r.key);
       setLabel('');
       loadKeys();
@@ -102,6 +135,30 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
       setError(e instanceof Error ? e.message : 'Could not create the link.');
     } finally {
       setCreating(false);
+    }
+  }
+
+  function startEditing(k: ExportKey) {
+    setError('');
+    const known = new Set((cols || []).map((c) => c.key));
+    const saved = (k.columns || []).filter((c) => known.has(c));
+    setEditing({ id: k.id, label: k.label, picked: new Set(saved.length ? saved : inOrder(livePicked)) });
+  }
+
+  async function saveColumns() {
+    if (!editing) return;
+    if (editing.picked.size === 0) return setError('Tick at least one column for the link.');
+    setError('');
+    setSavingColumns(true);
+    try {
+      await api.export.keys.setColumns(editing.id, inOrder(editing.picked));
+      showToast('Saved. Excel shows the new columns on its next refresh.');
+      setEditing(null);
+      loadKeys();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the columns.');
+    } finally {
+      setSavingColumns(false);
     }
   }
 
@@ -126,7 +183,7 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
 
   // Excel column letter of a column in the live sheet, for the conditional-formatting formula (A, B ... Z, AA ...).
   const letterOf = (key: string) => {
-    let n = orderedPicked().indexOf(key);
+    let n = inOrder(editing ? editing.picked : livePicked).indexOf(key);
     if (n < 0) return '';
     let out = '';
     for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) out = String.fromCharCode(65 + ((n - 1) % 26)) + out;
@@ -157,23 +214,14 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
         {!cols && !error && <small className="ts-hint">Loading columns…</small>}
         {cols && tab === 'download' && (
           <>
-            <div className="flex gap-2">
-              <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set(cols.map((c) => c.key)))}>Select all</button>
-              <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set(cols.filter((c) => c.default).map((c) => c.key)))}>Default</button>
-              <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setPicked(new Set())}>Clear</button>
-            </div>
-            <div className="grid gap-x-4 gap-y-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
-              {cols.map((c) => (
-                <label key={c.key} className="flex cursor-pointer items-center gap-2 text-[13px] text-fg">
-                  <input type="checkbox" checked={picked.has(c.key)} onChange={() => toggle(c.key)} />
-                  <span>{c.label}</span>
-                </label>
-              ))}
-            </div>
+            <ColumnPicker cols={cols} picked={picked} setPicked={setPicked} />
             <small className="ts-hint">
               {poAvailable
                 ? 'One row per product: the quotation columns repeat on each of its product rows (sum Total Price, not Total Value). A quotation that has received a PO is a full green row, with its PO number in the PO Number(s) column. A downloaded file is a snapshot: use the Live link tab for a file that updates itself.'
                 : 'The PO columns and green rows appear once the PO received database update (migration 008) has been applied.'}
+            </small>
+            <small className="ts-hint">
+              Quotation Type tells instrument and standard quotations apart. A standard quotation shows each product's own price. An instrument quotation has one overall price: it is in Total Price on its first product row, and the product price cells are blank.
             </small>
           </>
         )}
@@ -181,7 +229,8 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
         {tab === 'live' && (
           <div className="flex flex-col gap-3 text-[13px] text-fg">
             <p className="m-0 text-subtle">
-              A downloaded file never changes. A <b>live link</b> lets Excel read the quotations from the ERP again, so the sheet updates when it is opened or on a timer. Anything changed in the ERP shows up there: edited prices, a quotation that goes into negotiation (status, rounds, what the customer asked, how the price moved) and POs received. The sheet is read-only: changes are made in the ERP, not in Excel. It uses the columns ticked on the Download tab.
+              A downloaded file never changes. A <b>live link</b> lets Excel read the quotations from the ERP again, so the sheet updates when it is opened or on a timer. Anything changed in the ERP shows up there: edited prices, a quotation that goes into negotiation (status, rounds, what the customer asked, how the price moved) and POs received. The sheet is read-only: changes are made in the ERP, not in Excel.{' '}
+              {columnsSaved ? 'Choose the columns for the link below; you can change them later with Edit columns, without a new link.' : 'Choose the columns for the link below.'}
             </p>
 
             {liveUnavailable && (
@@ -202,7 +251,26 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
                   </div>
                 )}
 
-                {!newKey && active.length < maxActive && (
+                {!newKey && !editing && active.length < maxActive && cols && (
+                  <div className="rounded-lg border border-line2 p-3 flex flex-col gap-2">
+                    <b>Columns for a new link</b>
+                    <ColumnPicker cols={cols} picked={livePicked} setPicked={setLivePicked} />
+                  </div>
+                )}
+
+                {editing && cols && (
+                  <div className="rounded-lg border border-line2 bg-surface2 p-3 flex flex-col gap-2">
+                    <b>Columns of "{editing.label}"</b>
+                    <ColumnPicker cols={cols} picked={editing.picked} setPicked={(next) => setEditing({ ...editing, picked: next })} />
+                    <small className="ts-hint">Excel shows the new columns the next time it refreshes. The link itself does not change.</small>
+                    <div className="flex gap-2">
+                      <button type="button" className="ts-btn ts-dark ts-xs" onClick={saveColumns} disabled={savingColumns || editing.picked.size === 0}>{savingColumns ? 'Saving…' : 'Save columns'}</button>
+                      <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setEditing(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+
+                {!newKey && !editing && active.length < maxActive && (
                   <div className="flex gap-2 items-end">
                     <div className="ts-fld" style={{ flex: 1 }}>
                       <label htmlFor="live-label">Name for this link</label>
@@ -232,7 +300,12 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
                             <span className="text-[11.5px]">revoked</span>
                             <button type="button" className="ts-btn ts-ghost ts-xs !opacity-100" onClick={() => removeKey(k)}>Delete</button>
                           </>
-                        ) : <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => revoke(k)}>Revoke</button>}
+                        ) : (
+                          <>
+                            {columnsSaved && <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => startEditing(k)}>Edit columns</button>}
+                            <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => revoke(k)}>Revoke</button>
+                          </>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -245,12 +318,15 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
                     <li>Choose the table in the window and click <b>Load</b>.</li>
                     <li>In <b>Data → Queries &amp; Connections</b>, right-click the query → <b>Properties</b>: tick <b>Refresh every 5 minutes</b> and <b>Refresh data when opening the file</b>.</li>
                     <li>
+                      So the columns can be changed later: right-click the query → <b>Edit</b>, and under <b>Applied Steps</b> delete the step <b>Changed Type</b>, then <b>Close &amp; Load</b>. That step names every column, so Excel would stop refreshing when a column is removed.
+                    </li>
+                    <li>
                       For the green PO received rows: select the table, <b>Home → Conditional Formatting → New Rule → Use a formula</b>, enter{' '}
                       {statusColumnLetter
                         ? <code>={'$'}{statusColumnLetter}2="PO received"</code>
                         : poColumnLetter
                           ? <code>={'$'}{poColumnLetter}2&lt;&gt;""</code>
-                          : <i>(tick Status on the Download tab first)</i>}, choose a green fill, and apply it to the whole table.
+                          : <i>(tick Status for the link first)</i>}, choose a green fill, and apply it to the whole table.
                     </li>
                     {statusColumnLetter && (
                       <li>

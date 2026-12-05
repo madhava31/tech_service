@@ -376,6 +376,8 @@ export interface ExportKey {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  /** The columns saved with the link (migration 026); null for a link whose columns are in its address. */
+  columns?: string[] | null;
 }
 
 export interface QuotationPoItem {
@@ -2537,8 +2539,12 @@ export const api = {
     quotationColumns: () => request<{ po_available: boolean; columns: { key: string; label: string; default: boolean; po: boolean }[] }>('/export/quotations/columns'),
     /** Private keys for the live Excel link (migration 009). The key itself is returned only by create. */
     keys: {
-      list: () => request<{ keys: ExportKey[]; max_active: number }>('/export/keys'),
-      create: (label: string) => request<{ id: number; label: string; hint: string; key: string; created_at: string }>('/export/keys', { method: 'POST', body: JSON.stringify({ label }) }),
+      list: () => request<{ keys: ExportKey[]; max_active: number; columns_saved?: boolean }>('/export/keys'),
+      /** With columns, they are saved with the link (migration 026), so they can be changed later without a new link. */
+      create: (label: string, columns?: string[]) =>
+        request<{ id: number; label: string; hint: string; key: string; created_at: string; columns?: string[] | null; columns_saved?: boolean }>('/export/keys', { method: 'POST', body: JSON.stringify(columns ? { label, columns } : { label }) }),
+      /** Changes the columns saved with a link; Excel shows them on its next refresh. */
+      setColumns: (id: number, columns: string[]) => request<{ ok: boolean; columns: string[] }>(`/export/keys/${id}`, { method: 'PATCH', body: JSON.stringify({ columns }) }),
       revoke: (id: number) => request<{ ok: boolean }>(`/export/keys/${id}`, { method: 'DELETE' }),
       /** Deletes a link that is already revoked, so it leaves the list. */
       remove: (id: number) => request<{ ok: boolean }>(`/export/keys/${id}/permanent`, { method: 'DELETE' }),
