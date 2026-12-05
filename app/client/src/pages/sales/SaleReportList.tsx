@@ -85,7 +85,8 @@ export default function SaleReportList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
-  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  // 'range': the date range chosen at the top of the app (the default); 'all': every date, so older reports show too.
+  const [datePreset, setDatePreset] = useState<'range' | 'all' | 'today' | 'week' | 'month'>('range');
   const [globalDateRange, setGlobalDateRange] = useState<DateRangePreset>(getStoredDateRange);
   const [page, setPage] = useState(1);
 
@@ -96,7 +97,8 @@ export default function SaleReportList() {
 
   // Calculate start & end date based on datePreset
   const dateRange = useMemo(() => {
-    if (datePreset === 'all') {
+    if (datePreset === 'all') return { startDate: '', endDate: '' };
+    if (datePreset === 'range') {
       return { startDate: globalDateRange.start || '', endDate: globalDateRange.end || '' };
     }
     const now = new Date();
@@ -206,7 +208,7 @@ export default function SaleReportList() {
     setStatusFilter('');
     setWarehouseFilter('');
     setSourceFilter('');
-    setDatePreset('all');
+    setDatePreset('range');
     setPage(1);
   };
 
@@ -215,7 +217,7 @@ export default function SaleReportList() {
     Boolean(statusFilter) ||
     Boolean(warehouseFilter) ||
     Boolean(sourceFilter) ||
-    datePreset !== 'all';
+    datePreset !== 'range';
 
   return (
     <div className="ts-page-pad flex flex-col gap-4 pb-6 min-w-0">
@@ -431,7 +433,8 @@ export default function SaleReportList() {
                 }}
                 className="ts-fi"
               >
-                <option value="all">All Time</option>
+                <option value="range">Selected range ({globalDateRange.label})</option>
+                <option value="all">All dates</option>
                 <option value="today">Today</option>
                 <option value="week">This Week</option>
                 <option value="month">This Month</option>
@@ -446,6 +449,18 @@ export default function SaleReportList() {
         <div className="ts-warnbox">
           <AlertCircle className="w-5 h-5 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {/* Reports outside the selected dates: the cards count every report, so say why the list has fewer. */}
+      {!loading && datePreset === 'range' && !searchQuery && !statusFilter && !warehouseFilter && !sourceFilter && kpi.totalReports > total && (
+        <div className="ts-card ts-white flex flex-wrap items-center justify-between gap-3 text-[13px]">
+          <span className="text-subtle">
+            Showing reports dated <b className="text-fg">{globalDateRange.label}</b>. {kpi.totalReports - total} more {kpi.totalReports - total === 1 ? 'is' : 'are'} dated outside it.
+          </span>
+          <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => { setDatePreset('all'); setPage(1); }}>
+            Show all dates
+          </button>
         </div>
       )}
 
