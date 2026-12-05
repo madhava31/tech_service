@@ -89,7 +89,8 @@ export default function StockMovementReport() {
   const [data, setData] = useState<MovementReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [detail, setDetail] = useState<{ title: string; rows: InventoryMovement[] | null; error?: string } | null>(null);
+  // allProducts: the movements of a whole day (a Total cell), so the list names the product of each.
+  const [detail, setDetail] = useState<{ title: string; rows: InventoryMovement[] | null; error?: string; allProducts?: boolean } | null>(null);
   const [statementOpen, setStatementOpen] = useState(false);
 
   useEffect(() => {
@@ -146,22 +147,24 @@ export default function StockMovementReport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
-  async function openCell(productIdOf: number, partNo: string, key: string, label: string) {
+  // productIdOf null: every product's movements of that day or month (a cell of the Total row).
+  async function openCell(productIdOf: number | null, partNo: string, key: string, label: string) {
     if (!data) return;
     const r = rangeOf(data, key);
     const title = `${partNo} · ${data.period.view === 'month' ? `${label} ${data.period.label}` : label}`;
-    setDetail({ title, rows: null });
+    const allProducts = productIdOf === null;
+    setDetail({ title, rows: null, allProducts });
     try {
       const res = await api.inventory.listMovements({
-        productId: productIdOf,
+        productId: productIdOf ?? undefined,
         warehouseId: warehouseId ? Number(warehouseId) : undefined,
         dateFrom: r.from,
         dateTo: r.to,
         limit: 500,
       });
-      setDetail({ title, rows: res.movements });
+      setDetail({ title, rows: res.movements, allProducts });
     } catch (e) {
-      setDetail({ title, rows: [], error: e instanceof Error ? e.message : 'Could not load the movements' });
+      setDetail({ title, rows: [], allProducts, error: e instanceof Error ? e.message : 'Could not load the movements' });
     }
   }
 
@@ -307,9 +310,19 @@ export default function StockMovementReport() {
                   <td className="ts-r">{data.totals.ret ? fmt(data.totals.ret) : ''}</td>
                   <td className="ts-r">{data.totals.adj ? fmt(data.totals.adj) : ''}</td>
                   <td className="ts-r">{fmt(data.totals.closing)}</td>
-                  {data.buckets.map((b) => (
-                    <td key={b.key} className="ts-r !px-2 text-[12px]"><Cell c={data.totals.columns[b.key]} show={show} /></td>
-                  ))}
+                  {data.buckets.map((b) => {
+                    const c = data.totals.columns[b.key];
+                    return (
+                      <td
+                        key={b.key}
+                        className={`ts-r !px-2 text-[12px] ${c ? 'cursor-pointer hover:bg-tile' : ''}`}
+                        title={c ? 'Every product that moved on this day' : undefined}
+                        onClick={c ? () => openCell(null, 'All products', b.key, b.label) : undefined}
+                      >
+                        <Cell c={c} show={show} />
+                      </td>
+                    );
+                  })}
                 </tr>
               </tfoot>
             )}
@@ -342,7 +355,7 @@ export default function StockMovementReport() {
               <div className="ts-tblwrap">
                 <table>
                   <thead>
-                    <tr><th>When</th><th>Type</th><th className="ts-r">Change</th><th className="ts-r">Stock after</th><th>Warehouse</th><th>Reference</th><th>By</th></tr>
+                    <tr><th>When</th>{detail.allProducts && <th>Product</th>}<th>Type</th><th className="ts-r">Change</th><th className="ts-r">Stock after</th><th>Warehouse</th><th>Reference</th><th>By</th></tr>
                   </thead>
                   <tbody>
                     {detail.rows.map((m) => {
@@ -350,6 +363,11 @@ export default function StockMovementReport() {
                       return (
                         <tr key={m.id}>
                           <td className="text-[12px]">{new Date(`${m.created_at.replace(' ', 'T')}${/Z|[+-]\d\d:?\d\d$/.test(m.created_at) ? '' : 'Z'}`).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}</td>
+                          {detail.allProducts && (
+                            <td className="text-[12px] whitespace-normal max-w-[200px]" title={m.product_description || ''}>
+                              <span className="font-mono">{m.part_no || `#${m.product_id}`}</span>
+                            </td>
+                          )}
                           <td className="text-[12px]">{m.movement_type.replace(/_/g, ' ')}</td>
                           <td className={`ts-r ${ch >= 0 ? 'text-good' : 'text-bad'}`}>{ch > 0 ? '+' : ''}{fmt(ch)}</td>
                           <td className="ts-r">{fmt(Number(m.after_on_hand))}</td>

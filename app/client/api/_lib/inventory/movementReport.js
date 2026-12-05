@@ -169,6 +169,26 @@ export function buildGrid({ products, openingRows, bucketRows, singleWarehouse }
   return { rows, totals: { opening: r3(grand.opening), ...roundCell(grand), closing: r3(grand.closing), columns } };
 }
 
+/**
+ * The products in the order the report lists them: the one that moved most recently in the period first (so the latest
+ * stock in and out are on the first page, next to the totals), then by part number; products that did not move come last.
+ * products arrive sorted by part number; buckets are the period's columns in order.
+ */
+export function byLatestMovement(products, bucketRows, buckets) {
+  const position = new Map(buckets.map((b, i) => [String(b.key), i]));
+  const latest = new Map();
+  for (const r of bucketRows) {
+    if (!Number(r.delta)) continue;
+    const pid = Number(r.product_id);
+    const at = position.get(String(r.bucket)) ?? -1;
+    if (at > (latest.get(pid) ?? -1)) latest.set(pid, at);
+  }
+  return products
+    .map((p, i) => ({ p, i, at: latest.get(Number(p.id)) ?? -1 }))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.p);
+}
+
 // ---------- database ----------
 
 function productFilters({ q, make, productId }, params) {
@@ -203,7 +223,9 @@ function cleanParams(query = {}) {
 const LOCAL_TIME = `((m.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')`;
 
 /** Loads the whole grid (all matching products) for a period. */
-async function loadGrid(period, f) {
+// latestFirst: the screen lists the products that moved most recently first (so this month's outs are on page 1);
+// the Excel files keep part-number order.
+async function loadGrid(period, f, { latestFirst = false } = {}) {
   const startUtc = utcStartOf(period.start);
   const endUtc = utcStartOf(period.endExclusive);
   const bucketExpr = period.view === 'month' ? `EXTRACT(DAY FROM ${LOCAL_TIME})::int::text` : `to_char(${LOCAL_TIME}, 'YYYY-MM')`;
@@ -259,19 +281,19 @@ async function loadGrid(period, f) {
     const pWhere = productFilters(f, pp);
     ids = (await db.prepare(`SELECT p.id FROM product p ${pWhere.length ? `WHERE ${pWhere.join(' AND ')}` : ''}`).all(...pp)).map((r) => Number(r.id));
   }
-  const products = ids.length
+  const fetched = ids.length
     ? await db
         .prepare(`SELECT p.id, p.part_no, p.description, p.unit, p.make FROM product p WHERE p.id = ANY(?::int[]) ORDER BY p.part_no, p.id`)
         .all(ids)
     : [];
-  return buildGrid({ products, openingRows, bucketRows, singleWarehouse: !!f.warehouseId });
+  return buildGrid({ products: latestFirst ? byLatestMovement(fetched, bucketRows, period.buckets) : fetched, openingRows, bucketRows, singleWarehouse: !!f.warehouseId });
 }
 
 /** GET /api/inventory/movement-report */
 export async function getMovementReport(query = {}) {
   const period = periodBounds({ view: query.view, month: query.month, year: query.year, yearType: query.yearType });
   const f = cleanParams(query);
-  const grid = await loadGrid(period, f);
+  const grid = await loadGrid(period, f, { latestFirst: true });
   return {
     period: { view: period.view, label: period.label, start: period.start, end_exclusive: period.endExclusive, month: period.month || null, year: period.year || null, year_type: period.year_type || null },
     buckets: period.buckets,

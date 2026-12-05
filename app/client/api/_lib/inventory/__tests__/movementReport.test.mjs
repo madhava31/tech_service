@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { periodBounds, bucketRange, addMovement, buildGrid, utcStartOf, todayIST, getMovementReport, buildMovementReportExcel, openingFromStock } = await import('../movementReport.js');
+const { periodBounds, bucketRange, addMovement, buildGrid, utcStartOf, todayIST, getMovementReport, buildMovementReportExcel, openingFromStock, byLatestMovement } = await import('../movementReport.js');
 const { default: db } = await import('../../db/index.js');
 const { default: ExcelJS } = await import('exceljs');
 
@@ -165,5 +165,19 @@ describe('report and Excel with a stubbed database', () => {
       assert.equal(inWs.getRow(2).getCell(header.length).value, 11, 'closing');
       assert.equal(wb.getWorksheet('Movements').getRow(2).getCell(3).value, 'P-1');
     } finally { s.restore(); }
+  });
+});
+
+describe('product order', () => {
+  test('the products that moved latest come first, the others keep their part-number order', () => {
+    const buckets = [{ key: '2026-12-01' }, { key: '2026-12-02' }, { key: '2026-12-03' }];
+    const products = [{ id: 1, part_no: 'A' }, { id: 2, part_no: 'B' }, { id: 3, part_no: 'C' }, { id: 4, part_no: 'D' }];
+    const rows = [
+      { product_id: 1, bucket: '2026-12-01', delta: 5 },
+      { product_id: 3, bucket: '2026-12-03', delta: -2 },
+      { product_id: 4, bucket: '2026-12-02', delta: 0 },
+      { product_id: 2, bucket: '2026-12-02', delta: 1 },
+    ];
+    assert.deepEqual(byLatestMovement(products, rows, buckets).map((p) => p.part_no), ['C', 'B', 'A', 'D']);
   });
 });
