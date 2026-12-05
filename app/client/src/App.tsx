@@ -175,6 +175,7 @@ export default function App() {
             <Route path="/inventory/serial-numbers" element={<SerialNumbers />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/reports/company-trends" element={<Reports />} />
+            <Route path="/reports/import" element={<Reports />} />
             <Route path="/reports/engineer-sales" element={<EngineerSalesReport />} />
             <Route path="/inactive-customers" element={<InactiveCustomers />} />
             <Route path="/awaiting-customer-response" element={<AwaitingCustomerResponse />} />

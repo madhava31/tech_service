@@ -11,13 +11,20 @@ import { PastYearAnalysisButton } from '../components/YearAnalysis';
 
 type Tab = 'companies' | 'products' | 'review' | 'import' | 'lapsed' | 'trends';
 
+// The sidebar links open a tab directly: Company Trends and Import Sales Data each have their own address.
+function tabForPath(pathname: string): Tab {
+  if (pathname === '/reports/company-trends') return 'trends';
+  if (pathname === '/reports/import') return 'import';
+  return 'companies';
+}
+
 export default function Reports() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>(location.pathname === '/reports/company-trends' ? 'trends' : 'companies');
+  const [tab, setTab] = useState<Tab>(tabForPath(location.pathname));
 
   useEffect(() => {
-    setTab(location.pathname === '/reports/company-trends' ? 'trends' : 'companies');
+    setTab(tabForPath(location.pathname));
   }, [location.pathname]);
 
   const [loadedTabs, setLoadedTabs] = useState<Set<Tab>>(new Set());
