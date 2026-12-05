@@ -26,6 +26,8 @@ function relativeDays(days: number | null) {
   return `${years} year${years === 1 ? '' : 's'} ago`;
 }
 
+const HEALTHY: CustomerHealthStatus[] = ['strong', 'active', 'new'];
+
 const STATUS_LABELS: Record<CustomerHealthStatus, string> = {
   new: 'New',
   strong: 'Healthy',
@@ -74,9 +76,19 @@ export default function CustomerHealthOverview() {
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.customers.filter(
-      (c) => (!q || c.company_name.toLowerCase().includes(q)) && (!statusFilter || c.status === statusFilter)
+      (c) =>
+        (!q || c.company_name.toLowerCase().includes(q)) &&
+        (!statusFilter || (statusFilter === 'healthy' ? HEALTHY.includes(c.status) : c.status === statusFilter))
     );
   }, [data, search, statusFilter]);
+
+  // How many accounts each choice of the filter would show, so a choice with none is not a surprise.
+  const counts = useMemo(() => {
+    const n: Record<string, number> = {};
+    for (const c of data?.customers || []) n[c.status] = (n[c.status] || 0) + 1;
+    n.healthy = HEALTHY.reduce((sum, k) => sum + (n[k] || 0), 0);
+    return n;
+  }, [data]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -169,13 +181,14 @@ export default function CustomerHealthOverview() {
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="ts-fi ts-sel"
               >
-                <option value="">All Health Statuses</option>
-                <option value="strong">Healthy (Strong)</option>
-                <option value="active">Healthy (Active)</option>
-                <option value="new">Healthy (New)</option>
-                <option value="at_risk">Watch (At Risk)</option>
-                <option value="inactive">At Risk (Inactive)</option>
-                <option value="no_history">Dormant (No History)</option>
+                <option value="">All Health Statuses ({data.customers.length})</option>
+                <option value="healthy">Healthy, all ({counts.healthy || 0})</option>
+                <option value="strong">Healthy (Strong) ({counts.strong || 0})</option>
+                <option value="active">Healthy (Active) ({counts.active || 0})</option>
+                <option value="new">Healthy (New) ({counts.new || 0})</option>
+                <option value="at_risk">Watch (At Risk) ({counts.at_risk || 0})</option>
+                <option value="inactive">At Risk (Inactive) ({counts.inactive || 0})</option>
+                <option value="no_history">Dormant (No History) ({counts.no_history || 0})</option>
               </select>
             </div>
             <span className="ts-showing ts-muted">
