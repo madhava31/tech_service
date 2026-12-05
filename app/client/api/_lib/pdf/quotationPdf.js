@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { FONT_REGULAR_PATH, FONT_BOLD_PATH, imageBuffer, amountInWordsWithPaise } from './documents.js';
 import { lineRate, lineGstFigures } from '../quotations/lineGst.js';
 import { resolveBranchRegion } from '../quotations/letterhead.js';
+import { drawFeature, featureHeight } from './boldRuns.js';
 
 const rateText = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
@@ -258,7 +259,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       doc.font(B).fontSize(featSize);
       h += doc.heightOfString('Key features:', { width: dw });
       doc.font(R);
-      for (const f of feats) h += doc.heightOfString(`• ${f}`, { width: dw });
+      for (const f of feats) h += featureHeight(doc, f, dw, { regular: R, bold: B });
       doc.fontSize(8);
     }
     doc.font(B);
@@ -316,7 +317,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       doc.font(R);
       let fy = doc.y;
       for (const f of feats) {
-        doc.text(`• ${f}`, dx, fy, { width: dw });
+        drawFeature(doc, f, dx, fy, dw, { regular: R, bold: B }); // words marked **like this** print in bold
         fy = doc.y;
       }
     }
@@ -403,7 +404,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
         doc.font(B).fontSize(featSize);
         descH += doc.heightOfString('Key features:', { width: dw });
         doc.font(R);
-        for (const f of feats) descH += doc.heightOfString(`• ${f}`, { width: dw });
+        for (const f of feats) descH += featureHeight(doc, f, dw, { regular: R, bold: B });
         doc.font(font).fontSize(8.5);
       }
       const h = Math.max(descH, doc.heightOfString(String(it.part_no || ''), { width: IW[1] - 2 * PAD })) + 2 * PAD + 2;
@@ -420,7 +421,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
         doc.font(R);
         let fy = doc.y;
         for (const f of feats) {
-          doc.text(`• ${f}`, IX[3] + PAD, fy, { width: dw });
+          drawFeature(doc, f, IX[3] + PAD, fy, dw, { regular: R, bold: B }); // words marked **like this** print in bold
           fy = doc.y;
         }
         doc.fillColor('#000');

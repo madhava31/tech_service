@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { BoldIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { CountUp } from '../components/ds/CountUp';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
@@ -11,6 +11,8 @@ import { unitOptions } from '../lib/units';
 import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
 import { isPerItemGst, lineGstFigures, lineRate, type GstMode } from '../lib/quotationGst';
 import StockAnalysisWidget from '../components/StockAnalysisWidget';
+import { boldRuns, toggleBold } from '../lib/boldText';
+import { inSeries } from '../lib/quotationSeries';
 
 // A stable key per line, so a line keeps its own state when the lines are re-ordered.
 let lineKeySeq = 0;
@@ -35,7 +37,8 @@ function emptyItem(): QuotationItem {
 
 // The key features box holds one feature per line; blank lines are dropped when saving.
 const featuresText = (it: QuotationItem) => (it as QuotationItem & { features_text?: string }).features_text ?? (it.key_features || []).join('\n');
-const featuresList = (text: string) => text.split('\n').map((f) => f.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+// A leading bullet mark (-, •, a single *, 1.) is dropped; "**" at the start is a bold word, so it stays.
+const featuresList = (text: string) => text.split('\n').map((f) => f.replace(/^\s*(?:[-•]|\*(?!\*)|\d+[.)])\s*/, '').trim()).filter(Boolean);
 
 export default function QuotationNew() {
   const navigate = useNavigate();
@@ -85,6 +88,9 @@ export default function QuotationNew() {
   // request can never replace the number of the series the user picked last.
   const numberReq = useRef(0);
   const [seriesNote, setSeriesNote] = useState('');
+  // Editing: the number the quotation was saved with, and a note when a different firm gave it a new number.
+  const [originalNumber, setOriginalNumber] = useState('');
+  const [numberNote, setNumberNote] = useState('');
   const [error, setError] = useState('');
   const [successToast, setSuccessToast] = useState('');
   const [savingItemIdx, setSavingItemIdx] = useState<number | null>(null);
@@ -238,6 +244,7 @@ export default function QuotationNew() {
             fetchNextNumber(new Date().toISOString().slice(0, 10), series, q.firm_id || '', q.branch_id || '');
           } else {
             setQuotationNumber(q.number || '');
+            setOriginalNumber(q.number || '');
           }
           if (q.quotation_type === 'instrument') {
             setIsInstrument(true);
@@ -314,6 +321,22 @@ export default function QuotationNew() {
     }
   }, [date, isEdit, userEditedNumber]);
 
+  // Editing a quotation and choosing another firm or branch: when that firm uses a different series (TSQOT / TSAPQOT ...),
+  // the number becomes the next one of that series for the quotation's date. Back on the original series, the original
+  // number comes back. Either way the box stays editable.
+  function renumberForEdit(newPrefix: string, fId: number | '', bId?: number | '') {
+    if (!isEdit || !originalNumber) return;
+    if (!newPrefix || inSeries(originalNumber, newPrefix)) {
+      numberReq.current++; // an answer still on its way for another series must not replace it
+      setNumberLoading(false);
+      setQuotationNumber(originalNumber);
+      setNumberNote('');
+      return;
+    }
+    fetchNextNumber(date, newPrefix, fId, bId);
+    setNumberNote(`New firm, so the next ${newPrefix} number is suggested (it was ${originalNumber}). You can change it.`);
+  }
+
   function defaultBranchForFirm(fId: number | '', bList: Branch[] = branches) {
     if (!fId) return undefined;
     const matching = bList.filter((b) => Number(b.firm_id) === Number(fId));
@@ -349,6 +372,8 @@ export default function QuotationNew() {
     setPrefix(newPrefix);
     if (!isEdit && !userEditedNumber) {
       fetchNextNumber(date, newPrefix, newFirmId, defBranch?.id);
+    } else if (isEdit) {
+      renumberForEdit(newPrefix, newFirmId, defBranch?.id);
     }
   }
 
@@ -364,6 +389,8 @@ export default function QuotationNew() {
       setPrefix(newPrefix);
       if (!isEdit && !userEditedNumber) {
         fetchNextNumber(date, newPrefix, targetFirmId, selectedBranch.id);
+      } else if (isEdit) {
+        renumberForEdit(newPrefix, targetFirmId, selectedBranch.id);
       }
     }
   }
@@ -453,6 +480,18 @@ export default function QuotationNew() {
     document.addEventListener('dragover', onDragOver);
     return () => document.removeEventListener('dragover', onDragOver);
   }, [dragFrom]);
+
+  // Bold button / Ctrl+B in a key features box: marks the selected words (or unmarks them) and keeps them selected.
+  function boldSelection(idx: number) {
+    const el = document.getElementById(`kf-${idx}`) as HTMLTextAreaElement | null;
+    if (!el) return;
+    const next = toggleBold(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+    updateItem(idx, { features_text: next.text } as Partial<QuotationItem>);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.start, next.end);
+    });
+  }
 
   function updateItem(idx: number, patch: Partial<QuotationItem>) {
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
@@ -1176,7 +1215,9 @@ export default function QuotationNew() {
                   placeholder={isEdit ? 'e.g. TSQOT2627/2' : numberLoading ? 'Generating number…' : 'e.g. TSAPQOT2627/125'}
                 />
                 <small className="ts-hint">
-                  {isEdit ? 'You can change the number. It must be unique.' : 'The next number in this series. You can edit it.'}
+                  {isEdit
+                    ? numberLoading ? 'Getting the next number for this firm…' : numberNote || 'You can change the number. It must be unique.'
+                    : 'The next number in this series. You can edit it.'}
                 </small>
               </div>
             </div>
@@ -1535,16 +1576,40 @@ export default function QuotationNew() {
                       </>)}
                     </div>
                     <div className="ts-fld" style={{ marginTop: 14 }}>
-                      <label>Key features of the product</label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor={`kf-${idx}`}>Key features of the product</label>
+                        <button
+                          type="button"
+                          className="ts-btn ts-ghost ts-xs !px-2"
+                          title="Bold: select words, then click (or press Ctrl+B)"
+                          aria-label="Make the selected text bold"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => boldSelection(idx)}
+                        >
+                          <BoldIcon className="w-3.5 h-3.5" />
+                          <span>Bold</span>
+                        </button>
+                      </div>
                       <textarea
+                        id={`kf-${idx}`}
                         className="ts-fi"
                         rows={4}
                         style={{ height: 'auto', minHeight: 96, resize: 'vertical', lineHeight: 1.5, paddingTop: 10, paddingBottom: 10 }}
                         placeholder={'Write one feature per line, for example:\nAccuracy ±0.1 mg\nStainless steel body\n12 months warranty'}
                         value={featuresText(it)}
                         onChange={(e) => updateItem(idx, { features_text: e.target.value } as Partial<QuotationItem>)}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); boldSelection(idx); }
+                        }}
                       />
-                      <small className="ts-muted ts-small">Printed in the quotation PDF below the description, one point per line.</small>
+                      {featuresText(it).includes('**') && (
+                        <ul className="m-0 mt-1.5 pl-5 text-[12.5px] text-subtle" aria-label="How the key features print">
+                          {featuresList(featuresText(it)).map((f, i) => (
+                            <li key={i}>{boldRuns(f).map((r, j) => (r.bold ? <b key={j} className="text-fg">{r.text}</b> : <span key={j}>{r.text}</span>))}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <small className="ts-muted ts-small">Printed in the quotation PDF below the description, one point per line. Select words and click Bold (or press Ctrl+B) to print them in bold.</small>
                     </div>
                   </div>
                 );

@@ -7,6 +7,7 @@ import { useAuth } from '../auth';
 import { Pagination } from '../components/Pagination';
 import { ExpandableSearch } from '../components/ExpandableSearch';
 import ProductImport from '../components/ProductImport';
+import { stripBold } from '../lib/boldText';
 
 const empty: Partial<Product> = { part_no: '', description: '', make: '', default_price: '' as unknown as number, key_features: [''], hsn_sac: '', unit: 'Nos' };
 const PAGE_SIZE = 20;
@@ -331,10 +332,10 @@ export default function Products() {
                     <td className="p-[11px_10px] text-right font-medium text-fg">
                       ₹{Number(p.default_price || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                     </td>
-                    <td className="p-[11px_10px] text-subtle text-[12.5px]" title={feats.join('\n')}>
+                    <td className="p-[11px_10px] text-subtle text-[12.5px]" title={feats.map(stripBold).join('\n')}>
                       {feats.length ? (
                         <>
-                          {feats[0]}
+                          {stripBold(feats[0])}
                           {feats.length > 1 && <span className="ts-muted"> +{feats.length - 1} more</span>}
                         </>
                       ) : (
