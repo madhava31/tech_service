@@ -821,7 +821,7 @@ router.get('/sales/reports', async (req, res) => {
       LEFT JOIN warehouse w ON w.id = sr.warehouse_id
       LEFT JOIN sales_engineer e ON e.id = sr.sales_engineer_id
       WHERE 1=1${where.sql}
-      ORDER BY sr.id DESC
+      ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC
       LIMIT ?
     `).all(...where.params, limit);
 
@@ -844,7 +844,7 @@ router.get('/sales/reports', async (req, res) => {
           JOIN sale_report sr ON sr.id = i.sale_report_id
           LEFT JOIN company c ON c.id = sr.company_id
           WHERE sr.id = ANY(?::int[])
-          ORDER BY sr.id DESC, i.id
+          ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, i.id
         `).all(ids)
       : [];
 

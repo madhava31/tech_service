@@ -143,7 +143,7 @@ router.get('/', requireAuth, async (req, res) => {
         LEFT JOIN warehouse w ON w.id = sr.warehouse_id
         LEFT JOIN sales_engineer e ON e.id = sr.sales_engineer_id
         ${whereSql}
-        ORDER BY sr.id DESC
+        ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC
         LIMIT ? OFFSET ?
       `)
       .all(...queryParams);
