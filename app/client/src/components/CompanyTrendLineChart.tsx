@@ -1,5 +1,8 @@
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
+  LabelList,
   Legend,
   Line,
   LineChart,
@@ -24,6 +27,38 @@ export default function CompanyTrendLineChart({
 }) {
   if (data.length === 0 || series.length === 0) {
     return <p className="text-[13px] text-subtle py-8 text-center">No product trend data for this company.</p>;
+  }
+
+  const money = (value: number) => `₹${Number(value).toLocaleString('en-IN')}`;
+
+  // One period only: a line has nothing to connect, so show each product as a bar with its amount written on it.
+  if (data.length === 1) {
+    return (
+      <div className="h-[320px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 24, right: 18, left: 4, bottom: 8 }}>
+            <CartesianGrid stroke="rgb(var(--line-rgb) / .13)" strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="period" tick={{ fill: 'rgb(var(--muted))', fontSize: 11 }} axisLine={false} tickLine={false} />
+            <YAxis
+              tick={{ fill: 'rgb(var(--muted))', fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(value: number) => `₹${Number(value).toLocaleString('en-IN', { notation: 'compact', maximumFractionDigits: 1 })}`}
+            />
+            <Tooltip
+              contentStyle={{ border: '1px solid rgb(var(--line-rgb) / .13)', borderRadius: 10, boxShadow: 'var(--shadow)', background: 'rgb(var(--surface-2))', color: 'rgb(var(--fg))' }}
+              formatter={(value: number, name: string) => [money(value), name]}
+            />
+            <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} />
+            {series.map((item) => (
+              <Bar key={item.key} dataKey={item.key} name={item.label} fill={item.color} radius={[6, 6, 0, 0]} maxBarSize={72}>
+                <LabelList dataKey={item.key} position="top" formatter={money} style={{ fill: 'rgb(var(--fg))', fontSize: 11, fontWeight: 600 }} />
+              </Bar>
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    );
   }
 
   return (
