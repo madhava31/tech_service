@@ -33,14 +33,33 @@ function rangeOf(report: MovementReport, key: string) {
   return { from: `${key}-01`, to: `${key}-${pad(last)}` };
 }
 
+/**
+ * One day (or month) of one product: stock in green and stock out in red, side by side when both happened ("+1 / −1").
+ * Returns and corrections are written out under it ("+2 ret", "−5 adj": a correction down is red, up is green), so every
+ * change of the day shows, not only a marker. The In / Out buttons hide the other direction.
+ */
 function Cell({ c, show }: { c?: MovementCell; show: Show }) {
   if (!c) return null;
-  const extra = [c.ret ? `returns ${fmt(c.ret)}` : '', c.adj ? `corrections ${c.adj > 0 ? '+' : ''}${fmt(c.adj)}` : ''].filter(Boolean).join(', ');
+  const main: JSX.Element[] = [];
+  if (show !== 'out' && c.in) main.push(<span key="in" className="text-good">+{fmt(c.in)}</span>);
+  if (show !== 'in' && c.out) main.push(<span key="out" className="text-bad">−{fmt(c.out)}</span>);
+  const side: JSX.Element[] = [];
+  if (show !== 'out' && c.ret) side.push(<span key="ret" className="text-good">+{fmt(c.ret)} ret</span>);
+  if (c.adj && (show === 'both' || (show === 'in' ? c.adj > 0 : c.adj < 0))) {
+    side.push(<span key="adj" className={c.adj > 0 ? 'text-good' : 'text-bad'}>{c.adj > 0 ? '+' : '−'}{fmt(Math.abs(c.adj))} adj</span>);
+  }
+  if (!main.length && !side.length) return null;
+  const title = [
+    c.in ? `In ${fmt(c.in)}` : '',
+    c.out ? `Out ${fmt(c.out)}` : '',
+    c.ret ? `Returns ${fmt(c.ret)}` : '',
+    c.adj ? `Corrections ${c.adj > 0 ? '+' : '−'}${fmt(Math.abs(c.adj))}` : '',
+  ].filter(Boolean).join(' · ');
+  const joined = (list: JSX.Element[]) => list.flatMap((el, i) => (i ? [<span key={`s${i}`} className="text-faint"> / </span>, el] : [el]));
   return (
-    <span className="flex flex-col items-end leading-tight" title={extra || undefined}>
-      {show !== 'out' && c.in ? <span className="text-good">+{fmt(c.in)}</span> : null}
-      {show !== 'in' && c.out ? <span className="text-bad">−{fmt(c.out)}</span> : null}
-      {extra ? <span className="text-subtle text-[10px]">•</span> : null}
+    <span className="flex flex-col items-end leading-tight whitespace-nowrap" title={title}>
+      {main.length > 0 && <span>{joined(main)}</span>}
+      {side.length > 0 && <span className="text-[10.5px]">{joined(side)}</span>}
     </span>
   );
 }
@@ -219,7 +238,7 @@ export default function StockMovementReport() {
             </span>
           ) : null}
           <span className="ts-grow" />
-          {data && <span><span className="text-good">+ in</span> · <span className="text-bad">− out</span> · • returns or corrections (hover) · closing: <span className="text-good">green in stock</span> / <span className="text-warn">orange out of stock</span> · {data.single_warehouse ? 'transfers count as in / out' : 'transfers between warehouses are not counted'}</span>}
+          {data && <span><span className="text-good">+ in</span> / <span className="text-bad">− out</span> on the same day · "ret" customer returns · "adj" corrections (Adjust, stock import) ·closing: <span className="text-good">green in stock</span> / <span className="text-warn">orange out of stock</span> · {data.single_warehouse ? 'transfers count as in / out' : 'transfers between warehouses are not counted'}</span>}
         </div>
       </div>
 
