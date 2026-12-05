@@ -268,6 +268,8 @@ router.get('/engineers/performance', async (req, res) => {
 const QUOTATION_EXPORT_COLUMNS = [
   { key: 'quotation_date', header: 'Date', minWidth: 14, def: true },
   { key: 'quotation_number', header: 'Quotation No', minWidth: 18, def: true },
+  // Instrument quotations (migration 006) have one overall price; standard ones a price per product.
+  { key: 'quotation_type', header: 'Quotation Type', minWidth: 14, def: true },
   { key: 'customer_name', header: 'Company Name', minWidth: 26, def: true },
   { key: 'part_no', header: 'Part Number', minWidth: 16, def: true, item: true },
   { key: 'item_description', header: 'Description', minWidth: 40, def: true, item: true },
@@ -332,6 +334,24 @@ export function discountAsEntered(type, value, listPrice, priceAfter) {
   if (t === 'none') return null;
   const diff = Math.round((Number(listPrice) - Number(priceAfter)) * 100) / 100;
   return diff > 0.004 ? { amount: diff } : null;
+}
+
+/** The keys of every quotation export column, for checking the columns saved with a live link. */
+export const QUOTATION_EXPORT_KEYS = QUOTATION_EXPORT_COLUMNS.map((c) => c.key);
+
+/**
+ * The product rows of a quotation with one overall price (an instrument quotation, or any lump-sum one): the lines
+ * hold no real unit price, so their price cells stay blank, and the overall price (before GST, like a standard line's
+ * Total Price) is put in Total Price on the first row only, so summing Total Price stays correct.
+ */
+export function packagePriceOnFirstRow(items, price) {
+  items.forEach((it, i) => {
+    it.list_price = null;
+    it.item_discount = null;
+    it.price_after_discount = null;
+    it.line_total = i === 0 && price !== null && price !== undefined ? Number(price) : null;
+  });
+  return items;
 }
 
 /** Splits quotation rows into one row per product. A quotation without products keeps a single row. */
@@ -410,6 +430,9 @@ export async function buildQuotationExport(query, scope = {}) {
     let sql = `
       SELECT
         q.number AS quotation_number,
+        CASE WHEN (to_jsonb(q) ->> 'quotation_type') = 'instrument' THEN 'Instrument' ELSE 'Standard' END AS quotation_type,
+        (to_jsonb(q) ->> 'pricing_mode') = 'lump_sum' AS _lump_sum,
+        COALESCE(q.net_subtotal, q.subtotal, 0)::float8 AS _package_price,
         q.date AS quotation_date,
         c.name AS customer_name,
         c.state AS customer_state,
@@ -515,11 +538,14 @@ export async function buildQuotationExport(query, scope = {}) {
       for (const it of items) {
         const { _qid, _lump_sum, _discount_type, _discount_value, ...rest } = it;
         rest.item_discount = discountAsEntered(_discount_type, _discount_value, rest.list_price, rest.price_after_discount);
-        // A lump-sum quotation has one package price: the lines only hold a split of it, which is not a real unit price,
-        // so their price columns stay blank (the quotation's Total Value column still shows the package price).
-        if (_lump_sum) { rest.list_price = null; rest.item_discount = null; rest.price_after_discount = null; rest.line_total = null; }
         if (!byQuotation.has(_qid)) byQuotation.set(_qid, []);
         byQuotation.get(_qid).push(rest);
+      }
+      // A quotation with one overall price (instrument, or lump sum): the lines only hold a split of it, which is not a
+      // real unit price, so their price cells stay blank and the overall price is on the first product row.
+      for (const r of rows) {
+        const list = byQuotation.get(r._id);
+        if (list && (r._lump_sum || r.quotation_type === 'Instrument')) packagePriceOnFirstRow(list, r._package_price);
       }
       sheetRows = expandToProductRows(rows, byQuotation);
     }

@@ -2,6 +2,7 @@
 //
 //   POST   /api/export/keys          (signed in)  create a key; the key is returned ONCE, only its hash is stored
 //   GET    /api/export/keys          (signed in)  the user's own keys (never the key itself)
+//   PATCH  /api/export/keys/:id      (signed in)  change the columns saved with a key (migration 026)
 //   DELETE /api/export/keys/:id      (signed in)  revoke a key; it stops working at once
 //   DELETE /api/export/keys/:id/permanent (signed in)  delete a key that is already revoked, so it leaves the list
 //   DELETE /api/export/keys/revoked  (signed in)  delete all of the user's revoked keys
@@ -11,14 +12,37 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import db from '../db/index.js';
-import { createSchemaGuard } from '../db/schemaGuard.js';
+import { createSchemaGuard, missingColumns } from '../db/schemaGuard.js';
 import { sendRouteError } from '../http/errors.js';
-import { buildQuotationExport, sendExcelResponse } from '../routes/export.js';
+import { buildQuotationExport, sendExcelResponse, QUOTATION_EXPORT_KEYS } from '../routes/export.js';
 
 export const KEY_COLUMNS = { export_api_key: ['id', 'user_id', 'label', 'key_hash', 'key_hint', 'created_at', 'last_used_at', 'revoked_at'] };
 export const requireExportKeys = createSchemaGuard(KEY_COLUMNS, 'Live Excel link', 'Something went wrong. Please try again.', '009');
 
 export const MAX_ACTIVE_KEYS = 5;
+export const MAX_COLUMNS = 60;
+
+// Migration 026: the columns of a link are saved with it (export_api_key.columns). Only a positive answer is cached.
+let columnsReadyCache = false;
+export async function keyColumnsReady() {
+  if (columnsReadyCache) return true;
+  columnsReadyCache = (await missingColumns({ export_api_key: ['columns'] })).length === 0;
+  return columnsReadyCache;
+}
+
+/** The columns asked for, kept only when they are real export columns, without repeats, in the order given. */
+export function cleanColumns(value, validKeys = QUOTATION_EXPORT_KEYS) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const valid = new Set(validKeys);
+  const out = [];
+  for (const v of list) {
+    const k = typeof v === 'string' ? v.trim() : '';
+    if (valid.has(k) && !out.includes(k)) out.push(k);
+    if (out.length >= MAX_COLUMNS) break;
+  }
+  return out;
+}
+const columnList = (csv) => (csv ? String(csv).split(',').filter(Boolean) : null);
 const KEY_SHAPE = /^tsl_[A-Za-z0-9_-]{43}$/;
 
 /** A new random key: "tsl_" + 32 random bytes (256 bits) as base64url. */
@@ -54,6 +78,9 @@ export function createFeedHandler({ store, build, send, limiter }) {
       // The key carries its owner's permissions: admins see every quotation, other users only their own.
       const scope = { ...(row.role === 'admin' ? {} : { createdByUserId: row.user_id }), clean: true };
       const { key: _ignored, ...query } = req.query;
+      // Columns saved with the link (migration 026) replace the ones in its address, so they can be changed in the ERP
+      // without a new link. A link without saved columns keeps using its address.
+      if (row.columns) { query.columns = String(row.columns); query.layout = '2'; }
       const { buffer, filename } = await build(query, scope);
       send(res, buffer, filename);
     } catch (err) {
@@ -63,12 +90,13 @@ export function createFeedHandler({ store, build, send, limiter }) {
   };
 }
 
-export function createKeyHandlers({ store }) {
+export function createKeyHandlers({ store, validKeys = QUOTATION_EXPORT_KEYS }) {
   const isId = (v) => /^\d{1,9}$/.test(String(v)) && Number(v) > 0;
   return {
     async list(req, res) {
       try {
-        res.json({ keys: await store.list(req.user.id), max_active: MAX_ACTIVE_KEYS });
+        const keys = (await store.list(req.user.id)).map((k) => ({ ...k, columns: columnList(k.columns) }));
+        res.json({ keys, max_active: MAX_ACTIVE_KEYS, columns_saved: !!(store.columnsReady && (await store.columnsReady())) });
       } catch (err) {
         sendRouteError(res, err, 500, 'Something went wrong. Please try again.');
       }
@@ -79,9 +107,16 @@ export function createKeyHandlers({ store }) {
         // eslint-disable-next-line no-control-regex
         if (!label || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) return res.status(400).json({ error: 'Give the key a name of up to 60 characters, for example "My laptop"' });
         if ((await store.countActive(req.user.id)) >= MAX_ACTIVE_KEYS) return res.status(409).json({ error: `You already have ${MAX_ACTIVE_KEYS} active keys. Revoke one first.` });
+        // The columns of the link, saved with it when the database has migration 026 (otherwise they stay in the address).
+        let columns = null;
+        if (req.body?.columns !== undefined) {
+          columns = cleanColumns(req.body.columns, validKeys);
+          if (!columns.length) return res.status(400).json({ error: 'Tick at least one column for the link.' });
+        }
+        const saved = !!(columns && store.columnsReady && (await store.columnsReady()));
         const key = generateKey();
-        const row = await store.create({ userId: req.user.id, label, hash: hashKey(key), hint: keyHint(key) });
-        res.status(201).json({ id: row.id, label, hint: keyHint(key), key, created_at: row.created_at });
+        const row = await store.create({ userId: req.user.id, label, hash: hashKey(key), hint: keyHint(key), columns: saved ? columns.join(',') : null });
+        res.status(201).json({ id: row.id, label, hint: keyHint(key), key, created_at: row.created_at, columns: saved ? columns : null, columns_saved: saved });
       } catch (err) {
         sendRouteError(res, err, 500, 'Unable to create the key. Please try again.');
       }
@@ -104,6 +139,22 @@ export function createKeyHandlers({ store }) {
         sendRouteError(res, err, 500, 'Unable to delete the revoked keys. Please try again.');
       }
     },
+    // Changes the columns saved with an active key; Excel shows them on its next refresh.
+    async setColumns(req, res) {
+      try {
+        if (!isId(req.params.id)) return res.status(400).json({ error: 'Invalid key id' });
+        const columns = cleanColumns(req.body?.columns, validKeys);
+        if (!columns.length) return res.status(400).json({ error: 'Tick at least one column for the link.' });
+        if (!(store.columnsReady && (await store.columnsReady()))) {
+          return res.status(503).json({ error: 'Changing the columns of a link needs a database update (migration 026) that has not been applied yet. Please contact your administrator.' });
+        }
+        const done = await store.setColumns(Number(req.params.id), req.user.id, req.user.role === 'admin', columns.join(','));
+        if (!done) return res.status(404).json({ error: 'Link not found, or it has been revoked.' });
+        res.json({ ok: true, columns });
+      } catch (err) {
+        sendRouteError(res, err, 500, 'Unable to save the columns. Please try again.');
+      }
+    },
     async revoke(req, res) {
       try {
         if (!isId(req.params.id)) return res.status(400).json({ error: 'Invalid key id' });
@@ -118,19 +169,29 @@ export function createKeyHandlers({ store }) {
 }
 
 // ---------- the real store (database) ----------
+const savedColumns = async () => ((await keyColumnsReady()) ? 'k.columns' : 'NULL AS columns');
 const dbStore = {
-  findActive: (hash) =>
-    db.prepare(`SELECT k.id, k.user_id, u.role FROM export_api_key k JOIN app_user u ON u.id = k.user_id WHERE k.key_hash = ? AND k.revoked_at IS NULL`).get(hash),
+  columnsReady: keyColumnsReady,
+  findActive: async (hash) =>
+    db.prepare(`SELECT k.id, k.user_id, u.role, ${await savedColumns()} FROM export_api_key k JOIN app_user u ON u.id = k.user_id WHERE k.key_hash = ? AND k.revoked_at IS NULL`).get(hash),
   async touch(id) {
     await db.prepare(`UPDATE export_api_key SET last_used_at = NOW() WHERE id = ? AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')`).run(id);
   },
-  list: (userId) => db.prepare(`SELECT id, label, key_hint AS hint, created_at, last_used_at, revoked_at FROM export_api_key WHERE user_id = ? ORDER BY id DESC`).all(userId),
+  list: async (userId) => db.prepare(`SELECT k.id, k.label, k.key_hint AS hint, k.created_at, k.last_used_at, k.revoked_at, ${await savedColumns()} FROM export_api_key k WHERE k.user_id = ? ORDER BY k.id DESC`).all(userId),
   async countActive(userId) {
     return Number((await db.prepare(`SELECT COUNT(*) AS n FROM export_api_key WHERE user_id = ? AND revoked_at IS NULL`).get(userId)).n);
   },
-  async create({ userId, label, hash, hint }) {
-    const info = await db.prepare(`INSERT INTO export_api_key (user_id, label, key_hash, key_hint) VALUES (?, ?, ?, ?) RETURNING id, created_at`).run(userId, label, hash, hint);
+  async create({ userId, label, hash, hint, columns = null }) {
+    const info = columns
+      ? await db.prepare(`INSERT INTO export_api_key (user_id, label, key_hash, key_hint, columns) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`).run(userId, label, hash, hint, columns)
+      : await db.prepare(`INSERT INTO export_api_key (user_id, label, key_hash, key_hint) VALUES (?, ?, ?, ?) RETURNING id, created_at`).run(userId, label, hash, hint);
     return { id: info.lastInsertRowid, created_at: new Date().toISOString() };
+  },
+  async setColumns(id, userId, isAdmin, columns) {
+    const r = isAdmin
+      ? await db.prepare(`UPDATE export_api_key SET columns = ? WHERE id = ? AND revoked_at IS NULL`).run(columns, id)
+      : await db.prepare(`UPDATE export_api_key SET columns = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`).run(columns, id, userId);
+    return r.changes > 0;
   },
   async revoke(id, userId, isAdmin) {
     const r = isAdmin
@@ -167,4 +228,5 @@ keysRouter.post('/', handlers.create);
 // '/revoked' is declared before '/:id' so it is not read as an id.
 keysRouter.delete('/revoked', handlers.purgeRevoked);
 keysRouter.delete('/:id/permanent', handlers.purge);
+keysRouter.patch('/:id', handlers.setColumns);
 keysRouter.delete('/:id', handlers.revoke);
