@@ -10,6 +10,7 @@ import { getAllCompanyHealth, classifyHealthStatus } from '../routes/companies.j
 import { getAllProductIntelligence } from '../routes/products.js';
 import { detectAllOpportunities } from '../opportunities/detectors.js';
 import { resolveDateRange, DATE_RANGE_PARAM_SCHEMA } from './dateResolver.js';
+import { CUSTOMER_ORDERS } from '../customers/orders.js';
 
 const MONTHS_MIN = 1;
 const MONTHS_MAX = 60;
@@ -449,7 +450,7 @@ async function customerSummary(rawArgs) {
       `SELECT COUNT(*) AS order_count, COALESCE(SUM(total_amount),0) AS total_revenue,
               MIN(sale_date) AS first_order_date, MAX(sale_date) AS last_order_date,
               (CURRENT_DATE - MIN(sale_date)) AS days_since_first_order, (CURRENT_DATE - MAX(sale_date)) AS days_since_last_order
-       FROM sales_record WHERE needs_review = 0 AND company_name = ?`
+       FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0 AND company_name = ?`
     )
     .get(company.name);
   const orderCount = Number(stats.order_count);
@@ -458,7 +459,7 @@ async function customerSummary(rawArgs) {
   let health = { status: 'no_history', label: 'No Purchase History' };
   if (orderCount > 0) {
     const avgRow = await db
-      .prepare(`SELECT AVG(total) AS avg_total FROM (SELECT company_name, SUM(total_amount) AS total FROM sales_record WHERE needs_review = 0 GROUP BY company_name) t`)
+      .prepare(`SELECT AVG(total) AS avg_total FROM (SELECT company_name, SUM(total_amount) AS total FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0 GROUP BY company_name) t`)
       .get();
     const avgRevenue = Number(avgRow.avg_total) || 0;
     const status = classifyHealthStatus({

@@ -1,4 +1,5 @@
 import { classifyHealthStatus, HEALTH_LABELS } from '../routes/companies.js';
+import { CUSTOMER_ORDERS } from '../customers/orders.js';
 
 const CROSS_SELL_MIN_ANCHOR_PURCHASES = 3;
 const CROSS_SELL_STRONG_ANCHOR_PURCHASES = 5;
@@ -34,7 +35,7 @@ async function getCompanyStats(db) {
               MAX(sale_date) AS last_order_date,
               (CURRENT_DATE - MIN(sale_date)) AS days_since_first_order,
               (CURRENT_DATE - MAX(sale_date)) AS days_since_last_order
-       FROM sales_record
+       FROM ${CUSTOMER_ORDERS} so
        WHERE needs_review = 0 AND sale_date IS NOT NULL AND company_name IS NOT NULL
        GROUP BY company_name`
     )
@@ -44,7 +45,7 @@ async function getCompanyStats(db) {
     .prepare(
       `SELECT AVG(total) AS avg_total FROM (
          SELECT company_name, SUM(total_amount) AS total
-         FROM sales_record WHERE needs_review = 0
+         FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0
          GROUP BY company_name
        ) t`
     )

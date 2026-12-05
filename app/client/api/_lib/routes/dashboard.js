@@ -4,6 +4,7 @@ import { paymentsReady, listOutstanding } from '../payments/service.js';
 import { classifyHealthStatus } from './companies.js';
 import { receivedValueSql, runWithFallback } from '../quotations/poValue.js';
 import { pendingSalesRequests } from '../integration/requestSchema.js';
+import { CUSTOMER_ORDERS } from '../customers/orders.js';
 
 const router = Router();
 
@@ -720,7 +721,7 @@ export async function getBusinessHealth() {
       .prepare(
         `SELECT company_name, COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS total_revenue,
                 (CURRENT_DATE - MIN(sale_date)) AS days_since_first_order, (CURRENT_DATE - MAX(sale_date)) AS days_since_last_order
-         FROM sales_record
+         FROM ${CUSTOMER_ORDERS} so
          WHERE needs_review = 0 AND sale_date IS NOT NULL AND company_name IS NOT NULL
          GROUP BY company_name`
       )
@@ -728,7 +729,7 @@ export async function getBusinessHealth() {
     const avgRevRow = await db
       .prepare(
         `SELECT AVG(total) AS avg_total FROM (
-           SELECT company_name, SUM(total_amount) AS total FROM sales_record WHERE needs_review = 0 GROUP BY company_name
+           SELECT company_name, SUM(total_amount) AS total FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0 GROUP BY company_name
          ) t`
       )
       .get();

@@ -3,6 +3,7 @@ import db from '../db/index.js';
 import { requirePayments, listContacts, addContact } from '../payments/service.js';
 import apiCache from '../cache/apiCache.js';
 import { sendRouteError } from '../http/errors.js';
+import { CUSTOMER_ORDERS } from '../customers/orders.js';
 
 const router = Router();
 
@@ -97,7 +98,7 @@ export async function getAllCompanyHealth() {
               MAX(sale_date) AS last_order_date,
               (CURRENT_DATE - MIN(sale_date)) AS days_since_first_order,
               (CURRENT_DATE - MAX(sale_date)) AS days_since_last_order
-       FROM sales_record
+       FROM ${CUSTOMER_ORDERS} so
        WHERE needs_review = 0 AND sale_date IS NOT NULL AND company_name IS NOT NULL
        GROUP BY company_name`
     )
@@ -107,7 +108,7 @@ export async function getAllCompanyHealth() {
   const avgRow = await db
     .prepare(
       `SELECT AVG(total) AS avg_total FROM (
-         SELECT company_name, SUM(total_amount) AS total FROM sales_record WHERE needs_review = 0 GROUP BY company_name
+         SELECT company_name, SUM(total_amount) AS total FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0 GROUP BY company_name
        ) t`
     )
     .get();
@@ -169,7 +170,7 @@ router.get('/:id/health', async (req, res) => {
            MAX(sale_date) AS last_order_date,
            (CURRENT_DATE - MIN(sale_date)) AS days_since_first_order,
            (CURRENT_DATE - MAX(sale_date)) AS days_since_last_order
-         FROM sales_record
+         FROM ${CUSTOMER_ORDERS} so
          WHERE needs_review = 0 AND company_name = ?`
       )
       .get(company.name);
@@ -201,7 +202,7 @@ router.get('/:id/health', async (req, res) => {
       .prepare(
         `SELECT AVG(total) AS avg_total FROM (
            SELECT company_name, SUM(total_amount) AS total
-           FROM sales_record WHERE needs_review = 0
+           FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0
            GROUP BY company_name
          ) t`
       )
