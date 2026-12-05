@@ -170,22 +170,27 @@ export function buildGrid({ products, openingRows, bucketRows, singleWarehouse }
 }
 
 /**
- * The products in the order the report lists them: the one that moved most recently in the period first (so the latest
- * stock in and out are on the first page, next to the totals), then by part number; products that did not move come last.
- * products arrive sorted by part number; buckets are the period's columns in order.
+ * The products in the order the report lists them: products with a stock out in the period first, the latest out first
+ * (so every out is on the first page, next to the totals); then the other products that moved, the latest first; then by
+ * part number. Products that did not move come last. products arrive sorted by part number; buckets are the period's
+ * columns in order.
  */
 export function byLatestMovement(products, bucketRows, buckets) {
   const position = new Map(buckets.map((b, i) => [String(b.key), i]));
   const latest = new Map();
+  const latestOut = new Map();
+  const later = (map, pid, at) => { if (at > (map.get(pid) ?? -1)) map.set(pid, at); };
   for (const r of bucketRows) {
-    if (!Number(r.delta)) continue;
+    const delta = Number(r.delta);
+    if (!delta) continue;
     const pid = Number(r.product_id);
     const at = position.get(String(r.bucket)) ?? -1;
-    if (at > (latest.get(pid) ?? -1)) latest.set(pid, at);
+    later(latest, pid, at);
+    if (r.movement_type === 'STOCK_OUT' && delta < 0) later(latestOut, pid, at);
   }
   return products
-    .map((p, i) => ({ p, i, at: latest.get(Number(p.id)) ?? -1 }))
-    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((p, i) => ({ p, i, out: latestOut.get(Number(p.id)) ?? -1, at: latest.get(Number(p.id)) ?? -1 }))
+    .sort((a, b) => b.out - a.out || b.at - a.at || a.i - b.i)
     .map((x) => x.p);
 }
 
