@@ -102,6 +102,7 @@ const REPORTS_NAV: NavItemDef[] = [
       { label: 'Growth Opportunities', path: '/opportunities' },
       { label: 'Product Intelligence', path: '/product-intelligence' },
       { label: 'Company Trends', path: '/reports/company-trends' },
+      { label: 'Import Sales Data', path: '/reports/import' },
       { label: 'Chat with AI', path: '/chat-with-ai' },
     ],
   },

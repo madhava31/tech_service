@@ -11,10 +11,10 @@ import { PastYearAnalysisButton } from '../components/YearAnalysis';
 
 type Tab = 'companies' | 'products' | 'review' | 'import' | 'lapsed' | 'trends';
 
-// This page is only Company Trends now: the Companies, Products, Lapsed Purchases, Review Queue and Import Data
-// sections are no longer shown, whatever address it is opened at.
-function tabForPath(_pathname: string): Tab {
-  return 'trends';
+// Two sections, each opened from its own sidebar link (the tab bar is hidden): Company Trends, and Import Sales Data
+// (past years' analysis from an uploaded Excel file). The other tabs are no longer shown.
+function tabForPath(pathname: string): Tab {
+  return pathname === '/reports/import' ? 'import' : 'trends';
 }
 
 export default function Reports() {
@@ -330,7 +330,9 @@ export default function Reports() {
           Reports Analytics
         </h1>
         <p className="ts-muted m-0 mt-1.5 text-[14px]">
-          Company purchasing trends: revenue by product for a chosen company, from confirmed sales.
+          {tab === 'import'
+            ? 'Import sales data: analyse a past year from an uploaded Excel file.'
+            : 'Company purchasing trends: revenue by product for a chosen company, from confirmed sales.'}
         </p>
       </div>
 
@@ -340,7 +342,7 @@ export default function Reports() {
         </div>
       )}
 
-      {/* Tab Navigation & Export Bar: hidden, Company Trends is the only section */}
+      {/* Tab Navigation & Export Bar: hidden, the sidebar opens Company Trends or Import Sales Data */}
       <div className="hidden">
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
