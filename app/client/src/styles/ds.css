@@ -482,3 +482,12 @@ select.ts-fi.ts-sel { width: auto; height: 40px; padding: 0 36px 0 16px; border-
 @keyframes tsDraw{to{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.ts-auth-line{animation:none; stroke-dashoffset:0}}
 .ts-auth .ts-charcoal .ts-logo .t{fill:currentColor}
+
+/* ---- Quotation stage tabs: readable labels and counts, every stage visible (wraps instead of scrolling sideways) ---- */
+.ts-stage-tabs .ts-seg{display:flex; flex-wrap:wrap; border-radius:22px; row-gap:2px}
+.ts-stage-tabs .ts-seg .ts-thumb{display:none}
+.ts-stage-tabs .ts-seg button{color:rgb(var(--fg)); font-weight:500}
+.ts-stage-tabs .ts-seg button:hover{background:rgb(var(--surface-2) / .6)}
+.ts-stage-tabs .ts-seg button.ts-on{color:rgb(var(--on-accent)); background:rgb(var(--accent)); box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.ts-stage-tabs .ts-seg button em{background:rgb(var(--line-rgb) / .2); color:rgb(var(--fg)); font-weight:600}
+.ts-stage-tabs .ts-seg button.ts-on em{background:rgb(var(--on-accent) / .25); color:rgb(var(--on-accent))}

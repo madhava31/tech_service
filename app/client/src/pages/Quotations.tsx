@@ -389,7 +389,7 @@ export default function Quotations() {
       </div>
 
       <div className="ts-toolbar">
-        <div className="max-w-full overflow-x-auto no-scrollbar rounded-full">
+        <div className="ts-stage-tabs max-w-full">
           <Seg
             label="Filter by stage"
             value={statusFilter || 'all'}
