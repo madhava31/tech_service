@@ -33,7 +33,7 @@ export const NAV: NavEntry[] = [
     { label: 'Growth opportunities', path: '/opportunities', desc: 'Where to sell more' },
     { label: 'Product intelligence', path: '/product-intelligence', desc: 'How each product performs' },
     { label: 'Company trends', path: '/reports/company-trends', desc: 'Revenue trend per customer' },
-    { label: 'Import sales data', path: '/reports', desc: 'Upload historical sales', exact: true },
+    { label: 'Import sales data', path: '/reports/import', desc: 'Analyse past years from an Excel file' },
     { label: 'Chat with AI', path: '/chat-with-ai', desc: 'Ask questions about your data' },
   ] },
   { kind: 'group', key: 'pipeline', label: 'Pipeline', items: [
