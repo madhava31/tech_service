@@ -606,7 +606,8 @@ router.post('/', requireAuth, async (req, res) => {
       });
     }
 
-    const taxP = Number(taxPercent) || 0;
+    // A sale report from an external PO or PI carries no GST.
+    const taxP = sourceType === 'DIRECT_EXTERNAL' ? 0 : Number(taxPercent) || 0;
     const taxAmount = Number(((subtotal * taxP) / 100).toFixed(2));
     const totalAmount = Math.round(subtotal + taxAmount);
 
@@ -746,7 +747,8 @@ router.put('/:id', requireAuth, async (req, res) => {
       });
     }
 
-    const taxP = Number(taxPercent) || 0;
+    // A sale report from an external PO or PI carries no GST.
+    const taxP = (sourceType || existing.source_type) === 'DIRECT_EXTERNAL' ? 0 : Number(taxPercent) || 0;
     const taxAmount = Number(((subtotal * taxP) / 100).toFixed(2));
     const totalAmount = Math.round(subtotal + taxAmount);
 

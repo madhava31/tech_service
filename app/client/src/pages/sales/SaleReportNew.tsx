@@ -363,7 +363,10 @@ export default function SaleReportNew() {
     const p = Number(it.unitPrice) || 0;
     return sum + q * p;
   }, 0);
-  const taxAmount = Number(((subtotal * (Number(taxPercent) || 0)) / 100).toFixed(2));
+  // A sale report from an external PO or PI carries no GST.
+  const noGst = sourceMode === 'DIRECT_EXTERNAL';
+  const effectiveTax = noGst ? 0 : Number(taxPercent) || 0;
+  const taxAmount = Number(((subtotal * effectiveTax) / 100).toFixed(2));
   const totalAmount = Math.round(subtotal + taxAmount);
 
   // Stock check validation
@@ -439,7 +442,7 @@ export default function SaleReportNew() {
         poId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'po' ? Number(selectedDocId) : undefined,
         piId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'pi' ? Number(selectedDocId) : undefined,
         notes: notes.trim() || undefined,
-        taxPercent: Number(taxPercent) || 0,
+        taxPercent: effectiveTax,
         // The challans ticked for a report without a quotation.
         dcIds: linkedQuotationId ? [] : dcPicks,
         items: activeItems.map((it) => ({
@@ -781,8 +784,8 @@ export default function SaleReportNew() {
             />
           </div>
 
-          {/* Tax Percent */}
-          <div>
+          {/* Tax Percent (none for an external PO or PI) */}
+          {!noGst && <div>
             <label className="ts-lbl">
               GST / Tax Percent (%)
             </label>
@@ -794,7 +797,7 @@ export default function SaleReportNew() {
               onChange={(e) => setTaxPercent(Number(e.target.value))}
               className="ts-fi"
             />
-          </div>
+          </div>}
 
           {/* Notes */}
           <div>
@@ -1027,10 +1030,12 @@ export default function SaleReportNew() {
             <span className="text-xs text-subtle block font-sans">Subtotal</span>
             <span className="text-fg font-semibold">{formatINR(subtotal)}</span>
           </div>
-          <div className="text-right">
-            <span className="text-xs text-subtle block font-sans">GST ({taxPercent}%)</span>
-            <span className="text-fg font-semibold">{formatINR(taxAmount)}</span>
-          </div>
+          {!noGst && (
+            <div className="text-right">
+              <span className="text-xs text-subtle block font-sans">GST ({taxPercent}%)</span>
+              <span className="text-fg font-semibold">{formatINR(taxAmount)}</span>
+            </div>
+          )}
           <div className="text-right pl-4 border-l border-line2">
             <span className="text-xs text-subtle block font-sans">Total Amount</span>
             <span className="text-xl text-fg font-bold">{formatINR(totalAmount)}</span>
