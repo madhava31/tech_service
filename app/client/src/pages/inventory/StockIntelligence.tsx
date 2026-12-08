@@ -14,6 +14,7 @@ import {
 } from '../../api';
 import { Pagination } from '../../components/Pagination';
 import RestockModal from '../../components/RestockModal';
+import EditStockModal from '../../components/EditStockModal';
 import { StockLimitsModal } from '../../components/StockLimitsModal';
 import { useAuth } from '../../auth';
 import {
@@ -197,6 +198,8 @@ export default function StockIntelligence() {
   // Restock pop-up: adds stock straight into the database (a confirmed stock receipt) without leaving this page.
   const [restockItem, setRestockItem] = useState<StockIntelligenceItem | null>(null);
   const [limitsItem, setLimitsItem] = useState<StockIntelligenceItem | null>(null);
+  // Edit stock pop-up: add, reduce or set the counted stock of the product in one warehouse (a stock adjustment).
+  const [editStockItem, setEditStockItem] = useState<StockIntelligenceItem | null>(null);
   const isAdmin = useAuth().user?.role === 'admin';
   const [restockDone, setRestockDone] = useState('');
 
@@ -1533,6 +1536,16 @@ export default function StockIntelligence() {
         />
       )}
 
+      {editStockItem && (
+        <EditStockModal
+          product={{ productId: editStockItem.productId, partNo: editStockItem.partNo, description: editStockItem.description, unit: editStockItem.unit }}
+          warehouses={data?.warehouses?.map((w) => ({ id: w.id, name: w.name })) || []}
+          defaultWarehouseId={selectedWarehouseId || undefined}
+          onClose={() => setEditStockItem(null)}
+          onDone={(msg) => { setEditStockItem(null); setRestockDone(msg); fetchIntelligence(); }}
+        />
+      )}
+
       {/* Product Detail Modal / Drawer */}
       {selectedProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]">
@@ -1656,6 +1669,18 @@ export default function StockIntelligence() {
                 className="ts-btn ts-ghost ts-xs"
               >
                 Close
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const prod = selectedProduct;
+                  setSelectedProduct(null);
+                  setEditStockItem(prod);
+                }}
+                className="ts-btn ts-ghost ts-xs"
+              >
+                Edit stock
               </button>
 
               <button
