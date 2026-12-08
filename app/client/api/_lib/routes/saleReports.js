@@ -446,6 +446,25 @@ router.get('/:id', requireAuth, async (req, res) => {
       `)
       .all(reportId);
 
+    // The stock before and after this report took its goods out, per product, from the stock ledger (the first and the last
+    // movement of the report). sale_report_item.before_on_hand / after_on_hand are never filled in, so they are not used.
+    const ledger = new Map();
+    try {
+      const rows = await db
+        .prepare(
+          `SELECT product_id,
+                  (ARRAY_AGG(before_on_hand ORDER BY created_at, id))[1]::float8 AS before_on_hand,
+                  (ARRAY_AGG(after_on_hand ORDER BY created_at DESC, id DESC))[1]::float8 AS after_on_hand
+             FROM inventory_movement
+            WHERE reference_type = ? AND reference_id = ?
+            GROUP BY product_id`
+        )
+        .all(REF.SR, String(reportId));
+      for (const r of rows) ledger.set(Number(r.product_id), r);
+    } catch (err) {
+      console.error('[sale-report] could not read the stock ledger:', err.message);
+    }
+
     // Stock (migration 024): the challans it covers, and what it took out of the warehouse (net, per product).
     let stockInfo = {};
     if (await dcStockReady()) {
@@ -500,8 +519,9 @@ router.get('/:id', requireAuth, async (req, res) => {
         quantity: Number(it.quantity || 0),
         unit_price: Number(it.unit_price || 0),
         total_price: Number(it.total_price || 0),
-        before_on_hand: Number(it.before_on_hand || 0),
-        after_on_hand: Number(it.after_on_hand || 0),
+        // null: this report has no stock movement for the product (a delivery challan took it out, or not yet taken).
+        before_on_hand: ledger.has(Number(it.product_id)) ? Number(ledger.get(Number(it.product_id)).before_on_hand) : null,
+        after_on_hand: ledger.has(Number(it.product_id)) ? Number(ledger.get(Number(it.product_id)).after_on_hand) : null,
       })),
     });
   } catch (err) {

@@ -479,9 +479,17 @@ export default function SaleReportDetail() {
 
                   <div className="text-right font-mono text-xs">
                     <span className="text-[11px] text-subtle block">On-Hand Stock</span>
-                    <span className="text-bad font-semibold">{it.before_on_hand}</span>
-                    <span className="text-subtle mx-1">→</span>
-                    <span className="text-good font-bold">{it.after_on_hand}</span>
+                    {it.before_on_hand != null && it.after_on_hand != null ? (
+                      <>
+                        <span className="text-bad font-semibold">{it.before_on_hand}</span>
+                        <span className="text-subtle mx-1">→</span>
+                        <span className="text-good font-bold">{it.after_on_hand}</span>
+                      </>
+                    ) : (
+                      <span className="text-subtle font-sans text-[11px] block max-w-[180px]">
+                        {(report.delivery_challans?.length || 0) > 0 ? 'Taken out by the delivery challan' : 'No stock movement recorded'}
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}

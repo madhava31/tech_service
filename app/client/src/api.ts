@@ -3009,8 +3009,9 @@ export interface SaleReportItem {
   quantity: number;
   unit_price: number;
   total_price: number;
-  before_on_hand: number;
-  after_on_hand: number;
+  /** From the stock ledger; null when this report moved no stock for the product (a delivery challan did, or not yet). */
+  before_on_hand: number | null;
+  after_on_hand: number | null;
   created_at: string;
   unit?: string;
   current_on_hand?: number;
