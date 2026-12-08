@@ -164,10 +164,14 @@ export default function SaleReportNew() {
   // Fetch warehouse stock for products whenever warehouse or line item product IDs change
   useEffect(() => {
     if (!selectedWarehouseId) return;
-    api.inventory
-      .getStockSummary({ warehouseId: Number(selectedWarehouseId), limit: 500 })
-      .then((res) => {
-        const map: Record<number, { onHand: number; reserved: number; available: number }> = {};
+    let cancelled = false;
+    // Every product of the warehouse, page by page (the server sends at most 1000 rows at a time). A single page of 500
+    // left products past the 500th row at "Available: 0".
+    const loadAll = async () => {
+      const PAGE = 1000;
+      const map: Record<number, { onHand: number; reserved: number; available: number }> = {};
+      for (let offset = 0; ; offset += PAGE) {
+        const res = await api.inventory.getStockSummary({ warehouseId: Number(selectedWarehouseId), limit: PAGE, offset });
         for (const it of res.items) {
           map[it.productId] = {
             onHand: it.onHandQuantity,
@@ -175,9 +179,12 @@ export default function SaleReportNew() {
             available: it.availableQuantity,
           };
         }
-        setStockMap(map);
-      })
-      .catch(console.error);
+        if (res.items.length < PAGE || offset + PAGE >= res.total) break;
+      }
+      if (!cancelled) setStockMap(map);
+    };
+    loadAll().catch(console.error);
+    return () => { cancelled = true; };
   }, [selectedWarehouseId]);
 
   // When selectedDocType changes or companyId changes, load available documents
