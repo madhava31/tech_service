@@ -4,7 +4,7 @@ import { paymentsReady, listOutstanding } from '../payments/service.js';
 import { classifyHealthStatus } from './companies.js';
 import { receivedValueSql, runWithFallback } from '../quotations/poValue.js';
 import { pendingSalesRequests } from '../integration/requestSchema.js';
-import { CUSTOMER_ORDERS } from '../customers/orders.js';
+import { CUSTOMER_ORDERS, CUSTOMER_SALE_LINES } from '../customers/orders.js';
 
 const router = Router();
 
@@ -156,7 +156,9 @@ router.get('/', async (req, res) => {
     const sale = rangeAnd('sale_date', range);
     const quote = rangeAnd('q.date', range);
     const po = rangeAnd('date', range);
-    const salesTotal = (await db.prepare(`SELECT COALESCE(SUM(total_amount),0) t FROM sales_record WHERE needs_review = 0${sale.sql}`).get(...sale.params)).t;
+    // Revenue = confirmed sales in the period: confirmed sale reports (total with GST, the same as "Confirmed Value" on
+    // Sale Reports) plus the imported sales history. Payments received are shown next to it, not instead of it.
+    const salesTotal = Number((await db.prepare(`SELECT COALESCE(SUM(total_amount),0)::float8 t FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0${sale.sql}`).get(...sale.params)).t);
     // PO received: what the customers actually ordered (repeat and partial POs included), not the whole quotation amount.
     const receivedValue = await receivedValueSql('q');
     const quotationTotal = await runWithFallback(
@@ -164,44 +166,36 @@ router.get('/', async (req, res) => {
       receivedValue, 'q.total', 'dashboard'
     );
 
-    // Revenue = the payments received (recorded on quotations with "Payment received"), by the date they were paid.
-    // Before migration 004 there is no payments table and the imported sales history is shown instead, as before.
+    // Payments received (recorded on quotations with "Payment received"), by the date they were paid. Needs migration 004.
     const withPayments = await paymentsReady();
     const paid = rangeAnd('paid_on', range);
     const paymentsTotal = withPayments
       ? Number((await db.prepare(`SELECT COALESCE(SUM(amount), 0)::float8 AS t FROM quotation_payment WHERE 1=1${paid.sql}`).get(...paid.params)).t)
       : null;
-    const monthlyTrend = withPayments
-      ? (await db
-          .prepare(
-            `SELECT substr(paid_on::text,1,7) AS month, SUM(amount)::float8 AS total
-               FROM quotation_payment WHERE 1=1${paid.sql}
-              GROUP BY month ORDER BY month`
-          )
-          .all(...paid.params)).map((r) => ({ month: r.month, total: Number(r.total) }))
-      : await db
-          .prepare(
-            `SELECT substr(sale_date::text,1,7) AS month, SUM(total_amount) AS total
-             FROM sales_record WHERE needs_review = 0 AND sale_date IS NOT NULL${sale.sql}
-             GROUP BY month ORDER BY month`
-          )
-          .all(...sale.params);
-
-    const topCompanies = await db
+    const monthlyTrend = (await db
       .prepare(
-        `SELECT company_name, SUM(total_amount) AS total, COUNT(*) AS orders
-         FROM sales_record WHERE needs_review = 0${sale.sql}
+        `SELECT substr(sale_date::text,1,7) AS month, SUM(total_amount)::float8 AS total
+           FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0 AND sale_date IS NOT NULL${sale.sql}
+          GROUP BY month ORDER BY month`
+      )
+      .all(...sale.params)).map((r) => ({ month: r.month, total: Number(r.total) }));
+
+    const topCompanies = (await db
+      .prepare(
+        `SELECT company_name, SUM(total_amount)::float8 AS total, COUNT(*)::int AS orders
+         FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0${sale.sql}
          GROUP BY company_name ORDER BY total DESC LIMIT 10`
       )
-      .all(...sale.params);
+      .all(...sale.params)).map((r) => ({ ...r, total: Number(r.total), orders: Number(r.orders) }));
 
-    const topProducts = await db
+    // By product: the line amounts (before GST) of the confirmed sales.
+    const topProducts = (await db
       .prepare(
-        `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount) AS total, SUM(qty) AS qty
-         FROM sales_record WHERE needs_review = 0${sale.sql}
+        `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount)::float8 AS total, SUM(qty)::float8 AS qty
+         FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0${sale.sql}
          GROUP BY part_no ORDER BY total DESC LIMIT 10`
       )
-      .all(...sale.params);
+      .all(...sale.params)).map((r) => ({ ...r, total: Number(r.total), qty: Number(r.qty) }));
 
     // node-postgres returns COUNT(*) as a string (bigint safety) — coerced with Number(...) here,
     // same as every other count in this file (see /attention above), so `counts` actually matches
@@ -218,8 +212,9 @@ router.get('/', async (req, res) => {
 
     res.json({
       historicalRevenue: salesTotal,
-      periodRevenue: withPayments ? paymentsTotal : salesTotal,
-      revenueBasis: withPayments ? 'payments' : 'sales',
+      periodRevenue: salesTotal,
+      revenueBasis: 'sales',
+      paymentsReceived: paymentsTotal,
       acceptedQuotationRevenue: quotationTotal,
       monthlyTrend,
       topCompanies,

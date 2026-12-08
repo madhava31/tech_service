@@ -63,24 +63,35 @@ describe('dashboard date range', () => {
     }
   });
 
-  test('Revenue is the payments received in the range, by payment date (once migration 004 is applied)', async () => {
+  test('Revenue is the confirmed sales in the range (sale reports included); payments received are shown next to it', async () => {
     const log = [];
+    const isSales = (sql) => /FROM sale_report sr/.test(sql) && /UNION ALL/.test(sql);
     db.prepare = (sql) => ({
-      get: async (...params) => { log.push({ sql, params }); return /quotation_payment/.test(sql) ? { t: 12500 } : { t: 0, c: 0, n: 0 }; },
+      get: async (...params) => {
+        log.push({ sql, params });
+        if (/quotation_payment/.test(sql)) return { t: 12500 };
+        if (isSales(sql) && /SUM\(total_amount\)/.test(sql)) return { t: 116213.6 };
+        return { t: 0, c: 0, n: 0 };
+      },
       all: async (...params) => {
         if (/information_schema/.test(sql)) return params[0].includes('quotation_payment') ? Object.entries(PAYMENTS_COLUMNS).flatMap(([t, cols]) => cols.map((c) => ({ table_name: t, column_name: c }))) : [];
         log.push({ sql, params });
-        return /FROM quotation_payment/.test(sql) ? [{ month: '2026-12', total: '12500' }] : [];
+        if (isSales(sql) && /GROUP BY month/.test(sql)) return [{ month: '2026-11', total: '116213.6' }];
+        return [];
       },
       run: async () => ({}),
     });
-    const body = await call('/', { start: '2026-04-01', end: '2027-03-31' });
-    assert.equal(body.periodRevenue, 12500);
-    assert.equal(body.revenueBasis, 'payments');
-    assert.deepEqual(body.monthlyTrend, [{ month: '2026-12', total: 12500 }]);
-    const sum = log.find((l) => /SUM\(amount\)/.test(l.sql) && !/GROUP BY/.test(l.sql));
-    assert.match(sum.sql, /paid_on >= \? AND paid_on <= \?/);
-    assert.deepEqual(sum.params, ['2026-04-01', '2027-03-31']);
+    const body = await call('/', { start: '2026-10-01', end: '2026-12-31' });
+    assert.equal(body.periodRevenue, 116213.6);
+    assert.equal(body.revenueBasis, 'sales');
+    assert.equal(body.paymentsReceived, 12500);
+    assert.deepEqual(body.monthlyTrend, [{ month: '2026-11', total: 116213.6 }]);
+    const sales = log.find((l) => isSales(l.sql) && /SUM\(total_amount\)/.test(l.sql) && !/GROUP BY/.test(l.sql));
+    assert.match(sales.sql, /sr\.status = 'CONFIRMED'/);
+    assert.match(sales.sql, /sale_date >= \? AND sale_date <= \?/);
+    assert.deepEqual(sales.params, ['2026-10-01', '2026-12-31']);
+    const pay = log.find((l) => /SUM\(amount\)/.test(l.sql) && /quotation_payment/.test(l.sql));
+    assert.match(pay.sql, /paid_on >= \? AND paid_on <= \?/);
   });
 
   test('getPipeline() with no dates still counts everything', async () => {

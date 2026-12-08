@@ -503,7 +503,10 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
           <div className="ts-ch">Revenue</div>
           <div className="ts-kbody"><div>
             {loading ? skel('70%') : <div className="ts-val num"><CountUp value={displayedRevenue} format={formatCurrency} /></div>}
-            <div className="ts-delta">{data?.revenueBasis === 'payments' ? `Payments received · ${currentRange.label}` : currentRange.label}</div></div>
+            <div className="ts-delta">{data?.revenueBasis === 'payments' ? `Payments received · ${currentRange.label}` : `Confirmed sales · ${currentRange.label}`}</div>
+            {data?.paymentsReceived != null && (
+              <div className="ts-delta">Payments received: <span className="num">{formatCurrency(data.paymentsReceived)}</span></div>
+            )}</div>
             <div className="ts-minibars" aria-hidden="true">{(sparkVals.length ? sparkVals.slice(-3) : [0, 0, 0]).map((v, i, a) => <i key={i} style={{ ['--h' as string]: `${8 + Math.round((v / Math.max(1, ...a)) * 36)}px`, ['--d' as string]: `${i * 80}ms` }} />)}</div>
           </div>
           {data?.revenueBasis === 'payments'

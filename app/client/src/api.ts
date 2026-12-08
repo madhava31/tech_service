@@ -1086,6 +1086,8 @@ export interface DashboardData {
   periodRevenue?: number;
   /** 'payments': Revenue is the payments received in the range; 'sales': the imported sales history (before migration 004). */
   revenueBasis?: 'payments' | 'sales';
+  /** Payments received in the period (null before migration 004). */
+  paymentsReceived?: number | null;
   acceptedQuotationRevenue: number;
   monthlyTrend: { month: string; label?: string; total: number }[];
   trend?: { label: string; value: number; key?: string }[];
