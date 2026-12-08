@@ -11,6 +11,13 @@ function formatDate(d: string) {
   return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** 'YYYY-MM' as 'Nov 2026'. */
+function formatMonth(key: string) {
+  const [y, m] = key.split('-').map(Number);
+  return `${MONTHS[m - 1]} ${y}`;
+}
+
 const TREND_EMOJI: Record<ProductTrendDirection, string> = {
   growing: '📈',
   declining: '📉',
@@ -87,7 +94,7 @@ export default function ProductIntelligence() {
             <p className="muted">Part No: {data.product.part_no}</p>
 
             {data.sales.orderCount === 0 ? (
-              <p className="muted">No sales records found for this product yet.</p>
+              <p className="muted">No confirmed sales (sale reports) for this product yet.</p>
             ) : (
               <>
                 <div className="stat-grid">
@@ -125,10 +132,67 @@ export default function ProductIntelligence() {
             </p>
             <p className="muted">
               {data.trend.direction === 'no_data'
-                ? 'Not enough recent sales history (last 12 months) to calculate a trend.'
-                : `Revenue: ${formatCurrency(data.trend.recentRevenue)} in the last 6 months vs ${formatCurrency(data.trend.priorRevenue)} in the prior 6 months.`}
+                ? 'Not enough sales or stock-out history in the 6 months before the last 6 to calculate a trend.'
+                : data.trend.basis === 'stock_out'
+                  ? `Stock out: ${data.trend.recentOut} units in the last 6 months vs ${data.trend.priorOut} in the prior 6 months (no priced sales yet).`
+                  : `Revenue: ${formatCurrency(data.trend.recentRevenue)} in the last 6 months vs ${formatCurrency(data.trend.priorRevenue)} in the prior 6 months.`}
             </p>
           </div>
+
+          {data.stock && (
+            <div className="card">
+              <h3>Stock In / Out (last 12 months)</h3>
+              <div className="stat-grid">
+                <div className="stat">
+                  <div className="label">On Hand Now</div>
+                  <div className="value">{data.stock.onHand}</div>
+                </div>
+                <div className="stat">
+                  <div className="label">Stock In</div>
+                  <div className="value">{data.stock.inQty}</div>
+                </div>
+                <div className="stat">
+                  <div className="label">Stock Out</div>
+                  <div className="value">{data.stock.outQty}</div>
+                </div>
+                <div className="stat">
+                  <div className="label">Last Stock Out</div>
+                  <div className="value">{data.stock.lastOutDate ? formatDate(data.stock.lastOutDate) : '—'}</div>
+                </div>
+              </div>
+              {data.stock.months.some((m) => m.in || m.out || m.returns || m.adjustments) ? (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="ts-tbl" style={{ width: '100%' }}>
+                    <thead>
+                      <tr>
+                        <th style={{ textAlign: 'left' }}>Month</th>
+                        <th style={{ textAlign: 'right' }}>In</th>
+                        <th style={{ textAlign: 'right' }}>Out</th>
+                        <th style={{ textAlign: 'right' }}>Returns</th>
+                        <th style={{ textAlign: 'right' }}>Adjustments</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.stock.months
+                        .filter((m) => m.in || m.out || m.returns || m.adjustments)
+                        .reverse()
+                        .map((m) => (
+                          <tr key={m.month}>
+                            <td>{formatMonth(m.month)}</td>
+                            <td style={{ textAlign: 'right' }}>{m.in || ''}</td>
+                            <td style={{ textAlign: 'right' }}>{m.out || ''}</td>
+                            <td style={{ textAlign: 'right' }}>{m.returns || ''}</td>
+                            <td style={{ textAlign: 'right' }}>{m.adjustments || ''}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="muted">No stock came in or went out in the last 12 months.</p>
+              )}
+            </div>
+          )}
 
           <div className="card">
             <h3>Quotation Activity vs Purchase Activity</h3>

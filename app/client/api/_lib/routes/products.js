@@ -7,6 +7,8 @@ import { parseProductWorkbook, validateProductRows, MissingColumnError, TooManyR
 import apiCache from '../cache/apiCache.js';
 import { sendRouteError } from '../http/errors.js';
 import { requireQuotationModule, cleanFeatures } from '../quotations/module.js';
+import { CUSTOMER_SALE_LINES } from '../customers/orders.js';
+import { getProductStockActivity } from '../inventory/productActivity.js';
 
 const router = Router();
 
@@ -426,31 +428,32 @@ export async function getAllProductIntelligence() {
 
   const salesRows = await db
     .prepare(
-      `SELECT part_no,
+      `SELECT LOWER(TRIM(part_no)) AS part_key,
               COUNT(*) AS order_count,
               COALESCE(SUM(total_amount), 0) AS revenue,
               COALESCE(SUM(qty), 0) AS units_sold,
               COUNT(DISTINCT company_name) AS customers,
               MIN(sale_date) AS first_sale_date,
               MAX(sale_date) AS last_sale_date
-       FROM sales_record
+       FROM ${CUSTOMER_SALE_LINES} s
        WHERE needs_review = 0 AND part_no IS NOT NULL
-       GROUP BY part_no`
+       GROUP BY 1`
     )
     .all();
-  const salesByPart = new Map(salesRows.map((r) => [r.part_no, r]));
+  const salesByPart = new Map(salesRows.map((r) => [r.part_key, r]));
 
   const trendRows = await db
     .prepare(
-      `SELECT part_no,
+      `SELECT LOWER(TRIM(part_no)) AS part_key,
               SUM(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '6 months' THEN total_amount ELSE 0 END) AS recent_revenue,
               SUM(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '12 months' AND sale_date < CURRENT_DATE - INTERVAL '6 months' THEN total_amount ELSE 0 END) AS prior_revenue
-       FROM sales_record
+       FROM ${CUSTOMER_SALE_LINES} s
        WHERE needs_review = 0 AND part_no IS NOT NULL
-       GROUP BY part_no`
+       GROUP BY 1`
     )
     .all();
-  const trendByPart = new Map(trendRows.map((r) => [r.part_no, r]));
+  const trendByPart = new Map(trendRows.map((r) => [r.part_key, r]));
+  const keyOf = (partNo) => String(partNo || '').trim().toLowerCase();
 
   // Same OR(product_id, part_no) matching as the single-product endpoint, done once for every
   // product via a LEFT JOIN instead of one query per product.
@@ -468,12 +471,12 @@ export async function getAllProductIntelligence() {
   const quotedByProductId = new Map(quotedRows.map((r) => [r.product_id, r]));
 
   return allProducts.map((product) => {
-    const sales = salesByPart.get(product.part_no);
+    const sales = salesByPart.get(keyOf(product.part_no));
     const orderCount = sales ? Number(sales.order_count) : 0;
     const revenue = sales ? Number(sales.revenue) : 0;
     const unitsSold = sales ? Number(sales.units_sold) : 0;
 
-    const trend = trendByPart.get(product.part_no);
+    const trend = trendByPart.get(keyOf(product.part_no));
     const recentRevenue = trend ? Number(trend.recent_revenue) || 0 : 0;
     const priorRevenue = trend ? Number(trend.prior_revenue) || 0 : 0;
     let trendDirection = 'no_data';
@@ -522,8 +525,8 @@ router.get('/:id/intelligence', async (req, res) => {
              MAX(sale_date) AS last_sale_date,
              COALESCE(SUM(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '6 months' THEN total_amount ELSE 0 END), 0) AS recent_revenue,
              COALESCE(SUM(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '12 months' AND sale_date < CURRENT_DATE - INTERVAL '6 months' THEN total_amount ELSE 0 END), 0) AS prior_revenue
-           FROM sales_record
-           WHERE needs_review = 0 AND part_no = ?`
+           FROM ${CUSTOMER_SALE_LINES} s
+           WHERE needs_review = 0 AND LOWER(TRIM(part_no)) = LOWER(TRIM(?))`
         )
         .get(product.part_no),
       db
@@ -550,11 +553,29 @@ router.get('/:id/intelligence', async (req, res) => {
 
     const recentRevenue = Number(sales.recent_revenue || 0);
     const priorRevenue = Number(sales.prior_revenue || 0);
+    // Stock in / out of the last 12 months (same numbers as the Stock In / Out report). A failure here must not hide the rest.
+    const stock = await getProductStockActivity(product.id).catch((err) => {
+      console.error('Product intelligence: stock activity failed:', err);
+      return null;
+    });
+
     let trendDirection = 'no_data';
     let pctChange = null;
+    let trendBasis = 'revenue';
+    let recentOut = 0;
+    let priorOut = 0;
     if (priorRevenue > 0) {
       pctChange = (recentRevenue - priorRevenue) / priorRevenue;
       trendDirection = Math.abs(pctChange) < TREND_STABLE_THRESHOLD ? 'stable' : pctChange > 0 ? 'growing' : 'declining';
+    } else if (stock && revenue === 0) {
+      // No sales with a price: follow the units that went out of stock instead (last 6 months vs the 6 before).
+      priorOut = stock.months.slice(0, 6).reduce((s, m) => s + m.out, 0);
+      recentOut = stock.months.slice(6).reduce((s, m) => s + m.out, 0);
+      if (priorOut > 0) {
+        trendBasis = 'stock_out';
+        pctChange = (recentOut - priorOut) / priorOut;
+        trendDirection = Math.abs(pctChange) < TREND_STABLE_THRESHOLD ? 'stable' : pctChange > 0 ? 'growing' : 'declining';
+      }
     }
 
     const quoted = quotedRow || {};
@@ -576,7 +597,11 @@ router.get('/:id/intelligence', async (req, res) => {
         pctChange,
         recentRevenue,
         priorRevenue,
+        basis: trendBasis,
+        recentOut,
+        priorOut,
       },
+      stock,
       quotationActivity: {
         quotedLineCount: Number(quoted.quoted_line_count || 0),
         quotedQty: Number(quoted.quoted_qty || 0),

@@ -248,7 +248,21 @@ export interface ProductIntelligenceData {
     pctChange: number | null;
     recentRevenue: number;
     priorRevenue: number;
+    /** 'stock_out' when there are no priced sales and the trend follows the units that went out of stock. */
+    basis?: 'revenue' | 'stock_out';
+    recentOut?: number;
+    priorOut?: number;
   };
+  /** Stock in / out of the last 12 months, all warehouses (same numbers as the Stock In / Out report). */
+  stock?: {
+    onHand: number;
+    inQty: number;
+    outQty: number;
+    returns: number;
+    adjustments: number;
+    lastOutDate: string | null;
+    months: { month: string; in: number; out: number; returns: number; adjustments: number }[];
+  } | null;
   quotationActivity: {
     quotedLineCount: number;
     quotedQty: number;
