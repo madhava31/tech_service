@@ -4120,7 +4120,8 @@ export async function fetchSalesActivityApi(params: Record<string, any> = {}): P
 }
 
 export interface SearchResultItem {
-  type: 'PRODUCT' | 'PRODUCT_STOCK' | 'CUSTOMER' | 'QUOTATION' | 'PURCHASE_ORDER' | 'PERFORMA_INVOICE' | 'SALE_REPORT' | 'SALES_ENGINEER' | 'WAREHOUSE' | 'FOLLOW_UP';
+  type: 'PRODUCT' | 'PRODUCT_STOCK' | 'CUSTOMER' | 'QUOTATION' | 'PURCHASE_ORDER' | 'PERFORMA_INVOICE' | 'SALE_REPORT' | 'SALES_ENGINEER' | 'WAREHOUSE' | 'FOLLOW_UP'
+    | 'CUSTOMER_PO' | 'INVOICE' | 'SENT_PO' | 'DELIVERY_CHALLAN' | 'STOCK_RECEIPT';
   id: number;
   title: string;
   subtitle: string;

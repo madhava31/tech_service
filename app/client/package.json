@@ -16,6 +16,7 @@
     "test:live": "node --test \"api/_lib/export/__tests__/*.test.mjs\"",
     "test:inventory": "node --test \"api/_lib/inventory/__tests__/*.test.mjs\"",
     "test:auth": "node --test \"api/_lib/auth/__tests__/*.test.mjs\"",
+    "test:search": "node --test \"api/_lib/search/__tests__/*.test.mjs\"",
     "test:backup": "node --test \"scripts/backup/__tests__/*.test.mjs\"",
     "test:databackup": "node --test \"api/_lib/backup/__tests__/*.test.mjs\""
   },

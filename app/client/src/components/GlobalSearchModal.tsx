@@ -167,6 +167,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         return '🏭';
       case 'FOLLOW_UP':
         return '📅';
+      case 'CUSTOMER_PO':
+        return '📥';
+      case 'INVOICE':
+        return '🧮';
+      case 'SENT_PO':
+        return '📤';
+      case 'DELIVERY_CHALLAN':
+        return '🚚';
+      case 'STOCK_RECEIPT':
+        return '📦';
       default:
         return '🔍';
     }
@@ -196,6 +206,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         return '👤 SALES ENGINEERS';
       case 'WAREHOUSES':
         return '🏭 WAREHOUSES';
+      case 'CUSTOMER_POS':
+        return '📥 CUSTOMER POs RECEIVED';
+      case 'INVOICES':
+        return '🧮 INVOICES';
+      case 'DELIVERY_CHALLANS':
+        return '🚚 DELIVERY CHALLANS';
+      case 'SENT_POS':
+        return '📤 POs SENT TO SUPPLIERS';
+      case 'STOCK_RECEIPTS':
+        return '📦 STOCK INWARD';
       default:
         return groupKey;
     }
@@ -306,7 +326,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
               <div className="text-2xl">🔍</div>
               <div className="font-bold text-fg">No results found for "{query}"</div>
               <div className="text-subtle max-w-sm mx-auto leading-relaxed">
-                Check spelling or try searching by Product Name, Part Number (e.g. 09923031), Customer, Quotation (QTN...), PO, or PI.
+                Check spelling or try a product name, part number (e.g. 09923031), company or supplier name, quotation, customer PO number,
+                invoice, delivery challan, sale report or PO number.
               </div>
             </div>
           )}

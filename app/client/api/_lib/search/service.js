@@ -49,6 +49,11 @@ const INTENT_KEYWORDS = [
 const likeOf = (s) => `%${String(s).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 const money = (v) => num(v).toLocaleString('en-IN');
+/** A date (Date or 'YYYY-MM-DD...') as DD-MM-YYYY. */
+const dmy = (v) => {
+  const s = v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : s;
+};
 
 export async function searchGlobal(queryStr, { limit = 30 } = {}) {
   const { clean, raw, tokens } = normalizeQuery(queryStr);
@@ -75,6 +80,17 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     }
   };
   const isExact = (value, ...candidates) => candidates.some((c) => value === c);
+  // A document found by its own number (numbers[0], exact 10), a number it refers to (exact 9), part of one (8), or its
+  // customer / supplier name (6). So "4500012345" puts the customer PO itself first, then the sale report quoting it.
+  const numberScore = (numbers, name) => {
+    const own = String(numbers[0] || '').toLowerCase();
+    if (own && isExact(own, clean, rawLow, targetClean)) return 10;
+    const list = numbers.filter(Boolean).map((n) => String(n).toLowerCase());
+    if (list.some((n) => isExact(n, clean, rawLow, targetClean))) return 9;
+    if (list.some((n) => n.includes(targetClean) || n.includes(rawLow))) return 8;
+    if (String(name || '').toLowerCase().includes(targetClean)) return 6;
+    return 3;
+  };
 
   const lists = await Promise.all([
     searchEntity('products', `
@@ -162,9 +178,10 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     searchEntity('purchase orders', `
       SELECT po.id, po.number, po.status, po.client_po_ref, q.number AS quotation_number, c.name AS customer_name
       FROM purchase_order po JOIN quotation q ON q.id = po.quotation_id JOIN company c ON c.id = q.company_id
-      WHERE po.number ILIKE ? OR po.number ILIKE ? OR po.client_po_ref ILIKE ? OR c.name ILIKE ? OR c.name ILIKE ?
+      WHERE po.number ILIKE ? OR po.number ILIKE ? OR po.client_po_ref ILIKE ? OR po.client_po_ref ILIKE ? OR c.name ILIKE ? OR c.name ILIKE ?
+         OR q.number ILIKE ?
       ORDER BY po.id DESC LIMIT 10`,
-    [rawLike, targetLike, targetLike, rawLike, targetLike],
+    [rawLike, targetLike, rawLike, targetLike, rawLike, targetLike, rawLike],
     (po) => {
       const number = (po.number || '').toLowerCase();
       return {
@@ -174,7 +191,7 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
         subtitle: `Customer: ${po.customer_name || 'N/A'} • Ref: ${po.client_po_ref || 'N/A'} • Status: ${po.status}`,
         metadata: { customer: po.customer_name, status: po.status, quotation_number: po.quotation_number },
         route: `/purchase-orders/${po.id}`,
-        score: isExact(number, clean, rawLow, targetClean) ? 10 : number.includes(targetClean) ? 8 : 3,
+        score: Math.max(isExact(number, clean, rawLow, targetClean) ? 10 : number.includes(targetClean) ? 8 : 3, numberScore([po.client_po_ref], po.customer_name)),
       };
     }),
 
@@ -198,23 +215,109 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     }),
 
     searchEntity('sale reports', `
-      SELECT sr.id, sr.report_number, sr.status, sr.total_amount, sr.company_name_snapshot AS customer_name
-      FROM sale_report sr
+      SELECT sr.id, sr.report_number, sr.status, sr.total_amount, sr.invoice_number, sr.source_reference,
+             COALESCE(c.name, sr.company_name_snapshot) AS customer_name
+      FROM sale_report sr LEFT JOIN company c ON c.id = sr.company_id
       WHERE sr.report_number ILIKE ? OR sr.report_number ILIKE ? OR sr.company_name_snapshot ILIKE ? OR sr.company_name_snapshot ILIKE ?
+         OR c.name ILIKE ? OR sr.invoice_number ILIKE ? OR sr.source_reference ILIKE ?
       ORDER BY sr.id DESC LIMIT 10`,
-    [rawLike, targetLike, rawLike, targetLike],
-    (sr) => {
-      const number = (sr.report_number || '').toLowerCase();
+    [rawLike, targetLike, rawLike, targetLike, targetLike, targetLike, targetLike],
+    (sr) => ({
+      type: 'SALE_REPORT',
+      id: sr.id,
+      title: sr.report_number,
+      subtitle: `Customer: ${sr.customer_name || 'N/A'} • ₹${money(sr.total_amount)}${sr.invoice_number ? ` • Inv: ${sr.invoice_number}` : ''}${sr.source_reference ? ` • Ref: ${sr.source_reference}` : ''} • Status: ${sr.status}`,
+      metadata: { customer: sr.customer_name, status: sr.status, amount: num(sr.total_amount) },
+      route: `/sale-reports/${sr.id}`,
+      score: numberScore([sr.report_number, sr.invoice_number, sr.source_reference], sr.customer_name),
+    })),
+
+    // The customer's own PO number, recorded on a quotation (PO received).
+    searchEntity('customer POs', `
+      SELECT qp.id, qp.po_number, qp.po_date, q.id AS quotation_id, q.number AS quotation_number, c.name AS customer_name
+      FROM quotation_po qp JOIN quotation q ON q.id = qp.quotation_id JOIN company c ON c.id = q.company_id
+      WHERE qp.po_number ILIKE ? OR qp.po_number ILIKE ? OR c.name ILIKE ? OR c.name ILIKE ? OR q.number ILIKE ?
+      ORDER BY qp.id DESC LIMIT 10`,
+    [rawLike, targetLike, rawLike, targetLike, rawLike],
+    (p) => ({
+      type: 'CUSTOMER_PO',
+      id: p.id,
+      title: p.po_number,
+      subtitle: `Customer PO • ${p.customer_name || 'N/A'} • Qtn: ${p.quotation_number || 'N/A'}${p.po_date ? ` • ${dmy(p.po_date)}` : ''}`,
+      metadata: { customer: p.customer_name, quotation_number: p.quotation_number, date: p.po_date },
+      route: `/quotations/${p.quotation_id}`,
+      score: numberScore([p.po_number], p.customer_name),
+    })),
+
+    searchEntity('invoices', `
+      SELECT qi.id, qi.invoice_number, qi.invoice_date, q.id AS quotation_id, q.number AS quotation_number, c.name AS customer_name
+      FROM quotation_invoice qi JOIN quotation q ON q.id = qi.quotation_id JOIN company c ON c.id = q.company_id
+      WHERE qi.invoice_number ILIKE ? OR qi.invoice_number ILIKE ? OR c.name ILIKE ? OR c.name ILIKE ? OR q.number ILIKE ?
+      ORDER BY qi.id DESC LIMIT 10`,
+    [rawLike, targetLike, rawLike, targetLike, rawLike],
+    (inv) => ({
+      type: 'INVOICE',
+      id: inv.id,
+      title: inv.invoice_number,
+      subtitle: `Invoice • ${inv.customer_name || 'N/A'} • Qtn: ${inv.quotation_number || 'N/A'}${inv.invoice_date ? ` • ${dmy(inv.invoice_date)}` : ''}`,
+      metadata: { customer: inv.customer_name, quotation_number: inv.quotation_number, date: inv.invoice_date },
+      route: `/quotations/${inv.quotation_id}`,
+      score: numberScore([inv.invoice_number], inv.customer_name),
+    })),
+
+    // Purchase orders we sent to suppliers.
+    searchEntity('sent POs', `
+      SELECT p.id, p.number, p.prefix, p.order_date, p.total, p.payment_reference, COALESCE(c.name, p.supplier_name) AS supplier
+      FROM sent_po p LEFT JOIN company c ON c.id = p.company_id
+      WHERE p.number ILIKE ? OR p.number ILIKE ? OR (COALESCE(p.prefix, '') || p.number) ILIKE ? OR p.supplier_name ILIKE ?
+         OR p.supplier_name ILIKE ? OR c.name ILIKE ? OR p.payment_reference ILIKE ?
+      ORDER BY p.id DESC LIMIT 10`,
+    [rawLike, targetLike, rawLike, rawLike, targetLike, targetLike, targetLike],
+    (p) => {
+      const full = `${p.prefix || ''}${p.number || ''}`;
       return {
-        type: 'SALE_REPORT',
-        id: sr.id,
-        title: sr.report_number,
-        subtitle: `Customer: ${sr.customer_name || 'N/A'} • ₹${money(sr.total_amount)} • Status: ${sr.status}`,
-        metadata: { customer: sr.customer_name, status: sr.status, amount: num(sr.total_amount) },
-        route: `/sale-reports/${sr.id}`,
-        score: isExact(number, clean, rawLow, targetClean) ? 10 : number.includes(targetClean) ? 8 : 3,
+        type: 'SENT_PO',
+        id: p.id,
+        title: full || p.number,
+        subtitle: `PO to supplier • ${p.supplier || 'N/A'} • ₹${money(p.total)}${p.order_date ? ` • ${dmy(p.order_date)}` : ''}`,
+        metadata: { supplier: p.supplier, amount: num(p.total), date: p.order_date },
+        route: `/purchase-orders/sent/${p.id}/edit`,
+        score: numberScore([full, p.number, p.payment_reference], p.supplier),
       };
     }),
+
+    searchEntity('delivery challans', `
+      SELECT d.id, d.number, d.date, d.customer_name, d.invoice_no, d.work_order_no, d.quotation_number
+      FROM delivery_challan d
+      WHERE d.number ILIKE ? OR d.number ILIKE ? OR d.customer_name ILIKE ? OR d.customer_name ILIKE ?
+         OR d.invoice_no ILIKE ? OR d.work_order_no ILIKE ? OR d.quotation_number ILIKE ?
+      ORDER BY d.id DESC LIMIT 10`,
+    [rawLike, targetLike, rawLike, targetLike, targetLike, targetLike, rawLike],
+    (d) => ({
+      type: 'DELIVERY_CHALLAN',
+      id: d.id,
+      title: d.number,
+      subtitle: `Delivery challan • ${d.customer_name || 'N/A'}${d.work_order_no ? ` • PO/WO: ${d.work_order_no}` : ''}${d.invoice_no ? ` • Inv: ${d.invoice_no}` : ''}${d.date ? ` • ${dmy(d.date)}` : ''}`,
+      metadata: { customer: d.customer_name, date: d.date },
+      route: `/delivery-challans/${d.id}/preview`,
+      score: numberScore([d.number, d.work_order_no, d.invoice_no], d.customer_name),
+    })),
+
+    searchEntity('stock receipts', `
+      SELECT r.id, r.receipt_number, r.source_reference, r.status, r.created_at, w.name AS warehouse
+      FROM stock_receipt r LEFT JOIN warehouse w ON w.id = r.warehouse_id
+      WHERE r.receipt_number ILIKE ? OR r.receipt_number ILIKE ? OR r.source_reference ILIKE ? OR r.source_reference ILIKE ? OR r.notes ILIKE ?
+      ORDER BY r.id DESC LIMIT 10`,
+    [rawLike, targetLike, rawLike, targetLike, targetLike],
+    (r) => ({
+      type: 'STOCK_RECEIPT',
+      id: r.id,
+      title: r.receipt_number,
+      subtitle: `Stock inward • ${r.warehouse || 'N/A'}${r.source_reference ? ` • Ref: ${r.source_reference}` : ''} • ${r.status}`,
+      metadata: { warehouse: r.warehouse, status: r.status },
+      route: `/inventory/stock-inward/${r.id}`,
+      score: numberScore([r.receipt_number, r.source_reference], ''),
+    })),
 
     searchEntity('sales engineers', `
       SELECT id, name, employee_code, email, designation FROM sales_engineer
@@ -289,7 +392,12 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     QUOTATIONS: top5('QUOTATION'),
     PURCHASE_ORDERS: top5('PURCHASE_ORDER'),
     PERFORMA_INVOICES: top5('PERFORMA_INVOICE'),
+    CUSTOMER_POS: top5('CUSTOMER_PO'),
+    INVOICES: top5('INVOICE'),
     SALE_REPORTS: top5('SALE_REPORT'),
+    DELIVERY_CHALLANS: top5('DELIVERY_CHALLAN'),
+    SENT_POS: top5('SENT_PO'),
+    STOCK_RECEIPTS: top5('STOCK_RECEIPT'),
     FOLLOW_UPS: top5('FOLLOW_UP'),
     SALES_ENGINEERS: top5('SALES_ENGINEER'),
     WAREHOUSES: top5('WAREHOUSE'),
