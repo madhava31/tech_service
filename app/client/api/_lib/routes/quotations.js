@@ -1489,6 +1489,7 @@ router.delete('/:id/invoices/:invoiceId', requireInvoices, deleteInvoice);
 async function createModuleQuotation(req, res) {
   try {
     const q = await buildQuotation(req.body);
+    const sno = await readSerialNo(req.body);
     const id = await db.transaction(async () => {
       let number = req.body.number !== undefined && req.body.number !== null ? String(req.body.number).trim() : '';
       if (number) {
@@ -1507,7 +1508,6 @@ async function createModuleQuotation(req, res) {
           `INSERT INTO quotation (
              number, status, created_by_user_id,
              company_id, date, contact_person, opportunity_ref, terms,
-    const sno = await readSerialNo(req.body);
              gross_subtotal, product_discount_total, subtotal_after_product_discounts, net_subtotal, subtotal,
              taxable_amount, tax_percent, tax_amount, total,
              overall_discount_type, overall_discount_value, overall_discount_amount,
@@ -1516,6 +1516,7 @@ async function createModuleQuotation(req, res) {
         )
         .run(number, req.user.id, ...headerValues(q));
       await insertItems(info.lastInsertRowid, q.items);
+      await saveSerialNo(info.lastInsertRowid, sno);
       return info.lastInsertRowid;
     });
     apiCache.invalidateTags(['dashboard', 'quotations', 'companies']);
@@ -1534,7 +1535,7 @@ async function updateModuleQuotation(req, res) {
       return res.status(400).json({ error: `A quotation that is ${existing.status} cannot be edited.` });
     }
     const q = await buildQuotation(req.body);
-      await saveSerialNo(info.lastInsertRowid, sno);
+    const sno = await readSerialNo(req.body);
     await db.transaction(async () => {
       await db
         .prepare(
@@ -1549,14 +1550,13 @@ async function updateModuleQuotation(req, res) {
         .run(...headerValues(q), req.params.id);
       await db.prepare(`DELETE FROM quotation_item WHERE quotation_id = ?`).run(req.params.id);
       await insertItems(req.params.id, q.items);
+      await saveSerialNo(req.params.id, sno);
     });
     apiCache.invalidateTags(['dashboard', 'quotations', 'companies']);
     res.json(await db.prepare(`SELECT * FROM quotation WHERE id = ?`).get(req.params.id));
   } catch (err) {
-    const sno = await readSerialNo(req.body);
     sendRouteError(res, err, 500, 'Unable to save the quotation. Please try again.');
   }
 }
 
 export default router;
-      await saveSerialNo(req.params.id, sno);
