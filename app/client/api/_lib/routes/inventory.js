@@ -6,7 +6,8 @@ import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
 import { requireAuth, requireAdminFor } from '../auth/middleware.js';
 import { ensureInventorySchema, getUserTable, resolveUserId } from '../db/inventorySchema.js';
-import { getMovementReport, buildMovementReportExcel, todayIST } from '../inventory/movementReport.js';
+import { getMovementReport, buildMovementReportExcel, todayIST, utcStartOf } from '../inventory/movementReport.js';
+import { loadStockHistory } from '../inventory/stockHistory.js';
 import { movementTimestamp } from '../inventory/movementDate.js';
 import { loadWaitingOrders, buildWaitingOrdersExcel } from '../inventory/waitingOrders.js';
 import { buildStockStatementExcel } from '../inventory/stockStatement.js';
@@ -1808,6 +1809,19 @@ router.get('/movement-report', requireAuth, async (req, res) => {
     res.json(await getMovementReport(req.query));
   } catch (err) {
     sendError(res, err, 'Failed to build the stock in / out report');
+  }
+});
+
+/**
+ * POST /api/inventory/stock-history  { source, warehouseId, historyFrom, rows: [{ productId, day, in, out }], productIds }
+ * Loads the daily In / Out of an Excel stock list the stock was reset to, so the Stock In / Out report shows those days
+ * instead of the ERP movements they replace (see inventory/stockHistory.js). Admins only.
+ */
+router.post('/stock-history', requireAuth, requireAdminFor('load stock history from an Excel file'), async (req, res) => {
+  try {
+    res.json(await loadStockHistory(req.body, utcStartOf));
+  } catch (err) {
+    sendError(res, err, 'Failed to load the stock history');
   }
 });
 

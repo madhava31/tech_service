@@ -16,6 +16,7 @@
 import ExcelJS from 'exceljs';
 import { dayFirstDates } from '../export/excelDates.js';
 import db from '../db/index.js';
+import { stockHistoryReady, NOT_REPLACED } from './stockHistory.js';
 
 /** Same value as the stock ledger filter: products with no company (make) set. */
 const NO_MAKE = '__none__';
@@ -235,8 +236,13 @@ async function loadGrid(period, f, { latestFirst = false } = {}) {
   const endUtc = utcStartOf(period.endExclusive);
   const bucketExpr = period.view === 'month' ? `EXTRACT(DAY FROM ${LOCAL_TIME})::int::text` : `to_char(${LOCAL_TIME}, 'YYYY-MM')`;
 
+  // Products whose stock was reset to an Excel stock list (migration 027): the list's daily In / Out replace the ERP
+  // movements entered before the reset and dated in the list's period (see stockHistory.js).
+  const history = await stockHistoryReady();
+
   const bp = [startUtc, endUtc];
   const bWhere = ['m.created_at >= ?', 'm.created_at < ?'];
+  if (history) bWhere.push(NOT_REPLACED);
   if (f.warehouseId) { bWhere.push('m.warehouse_id = ?'); bp.push(f.warehouseId); }
   bWhere.push(...productFilters(f, bp));
   const bucketRows = await db
@@ -253,6 +259,7 @@ async function loadGrid(period, f, { latestFirst = false } = {}) {
   // added later for an earlier date (a movement's before / after stock reflects the moment it was entered, not its date).
   const sp = [startUtc];
   const sWhere = ['m.created_at >= ?'];
+  if (history) sWhere.push(NOT_REPLACED);
   if (f.warehouseId) { sWhere.push('m.warehouse_id = ?'); sp.push(f.warehouseId); }
   sWhere.push(...productFilters(f, sp));
   const sinceRows = await db
@@ -263,6 +270,46 @@ async function loadGrid(period, f, { latestFirst = false } = {}) {
         GROUP BY m.product_id`
     )
     .all(...sp);
+
+  if (history) {
+    // The Excel days of the period, as an In and an Out per product and bucket.
+    const hBucket = period.view === 'month' ? `EXTRACT(DAY FROM h.day)::int::text` : `to_char(h.day, 'YYYY-MM')`;
+    const hp = [period.start, period.endExclusive];
+    const hWhere = ['h.day >= ?::date', 'h.day < ?::date'];
+    if (f.warehouseId) { hWhere.push('h.warehouse_id = ?'); hp.push(f.warehouseId); }
+    hWhere.push(...productFilters(f, hp));
+    const days = await db
+      .prepare(
+        `SELECT h.product_id, ${hBucket} AS bucket, SUM(h.in_qty)::float8 AS in_qty, SUM(h.out_qty)::float8 AS out_qty
+           FROM stock_history h JOIN product p ON p.id = h.product_id
+          WHERE ${hWhere.join(' AND ')}
+          GROUP BY h.product_id, 2`
+      )
+      .all(...hp);
+    for (const d of days) {
+      if (Number(d.in_qty)) bucketRows.push({ product_id: d.product_id, bucket: d.bucket, movement_type: 'STOCK_IN', delta: Number(d.in_qty) });
+      if (Number(d.out_qty)) bucketRows.push({ product_id: d.product_id, bucket: d.bucket, movement_type: 'STOCK_OUT', delta: -Number(d.out_qty) });
+    }
+    // ...and every Excel day from the period start on is a change since then.
+    const shp = [period.start];
+    const shWhere = ['h.day >= ?::date'];
+    if (f.warehouseId) { shWhere.push('h.warehouse_id = ?'); shp.push(f.warehouseId); }
+    shWhere.push(...productFilters(f, shp));
+    const since = await db
+      .prepare(
+        `SELECT h.product_id, SUM(h.in_qty - h.out_qty)::float8 AS delta
+           FROM stock_history h JOIN product p ON p.id = h.product_id
+          WHERE ${shWhere.join(' AND ')}
+          GROUP BY h.product_id`
+      )
+      .all(...shp);
+    const byId = new Map(sinceRows.map((r) => [Number(r.product_id), r]));
+    for (const s of since) {
+      const row = byId.get(Number(s.product_id));
+      if (row) row.delta = Number(row.delta) + Number(s.delta);
+      else sinceRows.push({ product_id: s.product_id, delta: Number(s.delta) });
+    }
+  }
   const hp = [];
   const hWhere = [];
   if (f.warehouseId) { hWhere.push('s.warehouse_id = ?'); hp.push(f.warehouseId); }

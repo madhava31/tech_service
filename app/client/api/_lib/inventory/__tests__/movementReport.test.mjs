@@ -166,6 +166,40 @@ describe('report and Excel with a stubbed database', () => {
       assert.equal(wb.getWorksheet('Movements').getRow(2).getCell(3).value, 'P-1');
     } finally { s.restore(); }
   });
+
+  test('stock history (migration 027): Excel days are added and the movements they replace are left out', async () => {
+    const real = db.prepare;
+    const seen = [];
+    db.prepare = (sql) => ({
+      all: async (...params) => {
+        const q0 = sql.replace(/\s+/g, ' ').trim();
+        seen.push({ sql: q0, params });
+        if (/FROM information_schema\.columns/.test(q0)) {
+          return [
+            ...['product_id', 'warehouse_id', 'day', 'in_qty', 'out_qty', 'source'].map((c) => ({ table_name: 'stock_history', column_name: c })),
+            ...['product_id', 'warehouse_id', 'history_from', 'last_movement_id'].map((c) => ({ table_name: 'stock_history_cutover', column_name: c })),
+          ];
+        }
+        if (/FROM inventory_stock s/.test(q0)) return [{ product_id: 1, on_hand: 7 }];
+        if (/FROM stock_history h .* GROUP BY h.product_id, 2/.test(q0)) return [{ product_id: 1, bucket: '3', in_qty: 6, out_qty: 0 }, { product_id: 1, bucket: '20', in_qty: 0, out_qty: 3 }];
+        if (/FROM stock_history h .* GROUP BY h.product_id$/.test(q0)) return [{ product_id: 1, delta: 3 }];
+        if (/FROM product p WHERE p.id = ANY/.test(q0)) return [{ id: 1, part_no: 'P-1', description: 'Vial', unit: 'Nos', make: 'X' }];
+        return [];
+      },
+      get: async () => ({}),
+    });
+    try {
+      const r = await getMovementReport({ view: 'month', month: '2026-11' });
+      const p = r.products[0];
+      assert.equal(p.opening, 4);
+      assert.deepEqual([p.cells['3'].in, p.cells['20'].out, p.closing], [6, 3, 7]);
+      const moves = seen.filter((x) => /FROM inventory_movement m/.test(x.sql));
+      assert.equal(moves.length, 2);
+      for (const m of moves) assert.match(m.sql, /NOT EXISTS \( SELECT 1 FROM stock_history_cutover c/);
+      const days = seen.find((x) => /FROM stock_history h .* GROUP BY h.product_id, 2/.test(x.sql));
+      assert.deepEqual(days.params, ['2026-11-01', '2026-12-01']);
+    } finally { db.prepare = real; }
+  });
 });
 
 describe('product order', () => {
