@@ -2,7 +2,8 @@ import { BoldIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, 
 import { CountUp } from '../components/ds/CountUp';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { api, Branch, Company, CompanyContact, Product, QuotationItem, QuotationTerm, SalesEngineer, Firm } from '../api';
+import { api, Branch, Company, CompanyContact, Product, QuotationItem, QuotationTerm, SalesEngineer, Firm, type SnoStyle } from '../api';
+import { customSnoProblems, groupFlagsFromLabels, MAX_SNO_LENGTH, previewLabels } from '../lib/serialNo';
 import { ADVANCE_PRESETS, QuotationContactPayment, type NewContactDraft } from '../components/QuotationContactPayment';
 import SearchableSelect from '../components/SearchableSelect';
 import { SalesTeamEditor, type TeamMember } from '../components/SalesTeamEditor';
@@ -78,6 +79,8 @@ export default function QuotationNew() {
   const [termsCustom, setTermsCustom] = useState(false); // edited by the user (or saved edited on this quotation)
   const [hadStoredTerms, setHadStoredTerms] = useState(false);
   const [items, setItems] = useState<QuotationItem[]>([emptyItem()]);
+  // How the lines are numbered on the quotation (migration 028): 1, 2, 3 / 1A, 1B, 2A (grouped) / typed by the user.
+  const [snoStyle, setSnoStyle] = useState<SnoStyle>('normal');
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<{ idx: number; after: boolean } | null>(null);
   const [quotationNumber, setQuotationNumber] = useState('');
@@ -258,10 +261,14 @@ export default function QuotationNew() {
           setAddingContact(false);
           if (q.advance_percent !== undefined && q.advance_percent !== null) applyAdvance(q.advance_percent);
           if (q.payment_due_days !== undefined && q.payment_due_days !== null) setDueDays(String(q.payment_due_days));
+          const style: SnoStyle = q.sno_style === 'grouped' || q.sno_style === 'custom' ? q.sno_style : 'normal';
+          setSnoStyle(style);
           if (q.items && q.items.length > 0) {
+            const grouped = style === 'grouped' ? groupFlagsFromLabels(q.items.map((it) => it.item_no)) : [];
             setItems(
-              q.items.map(({ id: _lineId, ...it }) => withKey({
+              q.items.map(({ id: _lineId, ...it }, i) => withKey({
                 ...it,
+                group_with_above: grouped[i] === true,
                 ...(copyFromId ? {} : { id: _lineId }),
                 actual_unit_price: it.actual_unit_price !== undefined ? it.actual_unit_price : it.price,
                 discount_type: it.discount_type || 'none',
@@ -732,6 +739,20 @@ export default function QuotationNew() {
     setItems((prev) => prev.filter((_, i) => i !== idx));
   }
 
+  // Changing the S.No style keeps the lines; only their numbers change. Custom starts from the numbers shown now, and
+  // grouped starts from the custom labels that look like 1A, 1B.
+  function changeSnoStyle(next: SnoStyle) {
+    if (next === snoStyle) return;
+    const shown = previewLabels(snoStyle, items);
+    if (next === 'custom') setItems((prev) => prev.map((it, i) => ({ ...it, item_no: shown[i] })));
+    if (next === 'grouped' && snoStyle === 'custom') {
+      const flags = groupFlagsFromLabels(shown);
+      setItems((prev) => prev.map((it, i) => ({ ...it, group_with_above: flags[i] })));
+    }
+    setSnoStyle(next);
+  }
+  const snoLabels = previewLabels(snoStyle, items);
+
   // Real-time financial calculations with product & overall discount breakdown
   const computedItems = items.map((it) => {
     const qty = Number(it.qty) || 1;
@@ -792,6 +813,10 @@ export default function QuotationNew() {
     }
     if (!quotationNumber.trim()) return setError('Please enter the quotation number');
     if (lumpSum && !(Number(lumpSumAmount) > 0)) return setError('Please enter the total amount for all the items');
+    if (snoStyle === 'custom') {
+      const problems = customSnoProblems(items);
+      if (problems.length) return setError(problems[0]);
+    }
     if (contactsEnabled) {
       // The contact person is optional. A new contact is only saved when it has a name; a phone or email without a name
       // is refused so it is not lost silently.
@@ -867,6 +892,7 @@ export default function QuotationNew() {
         notes,
         pricing_mode: lumpSum || isInstrument ? 'lump_sum' : 'itemized',
         quotation_type: isInstrument ? 'instrument' : 'standard',
+        sno_style: snoStyle,
         ...(quotationNumber.trim() ? { number: quotationNumber.trim() } : {}),
         instrument_title: isInstrument ? instrumentTitle.trim() || null : null,
         lump_sum_amount: lumpSum ? Number(lumpSumAmount) : null,
@@ -901,6 +927,8 @@ export default function QuotationNew() {
             unit: (it.unit || products.find((pr) => pr.id === it.product_id)?.unit || 'Nos').trim(),
             is_main: isInstrument && it.is_main === true,
             tax_percent: perItemGst ? lineRate(it.tax_percent, defaultLineRate) : null,
+            group_with_above: snoStyle === 'grouped' && it.group_with_above === true,
+            item_no: snoStyle === 'custom' ? String(it.item_no ?? '').trim() : null,
           };
         }),
       };
@@ -1386,6 +1414,21 @@ export default function QuotationNew() {
               </span>
             </label>
             )}
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line2 bg-surface px-3 py-2 text-[13px]">
+              <label htmlFor="q-sno-style"><b className="text-fg">S.No style</b></label>
+              <select id="q-sno-style" className="ts-fi" style={{ width: 'auto' }} value={snoStyle} onChange={(e) => changeSnoStyle(e.target.value as SnoStyle)}>
+                <option value="normal">Normal: 1, 2, 3</option>
+                <option value="grouped">Grouped: 1A, 1B, 2A, 2B</option>
+                <option value="custom">Custom: type each S.No</option>
+              </select>
+              <span className="text-subtle">
+                {snoStyle === 'grouped'
+                  ? 'Tick "Group with line above" on a line to give it the same number with the next letter.'
+                  : snoStyle === 'custom'
+                    ? `Type the S.No of each line (up to ${MAX_SNO_LENGTH} characters, no two the same).`
+                    : 'The lines are numbered in order.'}
+              </span>
+            </div>
             <div className="flex flex-col gap-3 mt-4">
               {computedItems.map((it, idx) => {
                 const noDisc = !it.discount_type || it.discount_type === 'none';
@@ -1437,6 +1480,27 @@ export default function QuotationNew() {
                         </span>
                       )}
                       <b>Line item {idx + 1}</b>
+                      {snoStyle === 'custom' ? (
+                        <label className="flex items-center gap-1.5 text-[12.5px] text-subtle">
+                          S.No
+                          <input
+                            className="ts-fi"
+                            style={{ width: 72, padding: '2px 6px', fontSize: 12 }}
+                            maxLength={MAX_SNO_LENGTH}
+                            value={it.item_no ?? ''}
+                            onChange={(e) => updateItem(idx, { item_no: e.target.value })}
+                            aria-label={`S.No of line item ${idx + 1}`}
+                          />
+                        </label>
+                      ) : (
+                        <span className="ts-lb" title="S.No printed on the quotation">S.No {snoLabels[idx]}</span>
+                      )}
+                      {snoStyle === 'grouped' && idx > 0 && (
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[12.5px] text-subtle">
+                          <input type="checkbox" checked={it.group_with_above === true} onChange={(e) => updateItem(idx, { group_with_above: e.target.checked })} />
+                          Group with line above
+                        </label>
+                      )}
                       {isInstrument && (
                         <label className="flex cursor-pointer items-center gap-1.5 text-[12.5px] text-subtle">
                           <input type="checkbox" checked={it.is_main === true} onChange={(e) => updateItem(idx, { is_main: e.target.checked })} />

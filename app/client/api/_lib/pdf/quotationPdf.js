@@ -6,6 +6,7 @@ import { FONT_REGULAR_PATH, FONT_BOLD_PATH, imageBuffer, amountInWordsWithPaise 
 import { lineRate, lineGstFigures } from '../quotations/lineGst.js';
 import { resolveBranchRegion } from '../quotations/letterhead.js';
 import { drawFeature, featureHeight } from './boldRuns.js';
+import { snoOf } from '../quotations/snoLabel.js';
 
 const rateText = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
@@ -288,7 +289,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
   const stdRow = (it, idx, atY, h) => {
     const top = atY + 4;
     const cell = (key, text, font = R, size = 8) => doc.font(font).fontSize(size).fillColor('#000').text(text, STD[key].x + 2, top, { width: STD[key].w - 4, align: STD[key].align });
-    cell('sno', String(idx + 1));
+    cell('sno', snoOf(it, idx));
     cell('code', String(it.part_no || '-'), B);
     cell('hsn', String(it.hsn_sac || ''));
     const qty = Number(it.qty);
@@ -411,7 +412,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       if (ty + h > BOTTOM) { doc.addPage(); ty = header(M); }
       grid(ty, h);
       doc.font(font).fontSize(8.5).fillColor('#000');
-      doc.text(String(n + 1), IX[0] + PAD, ty + PAD + 1, { width: IW[0] - 2 * PAD });
+      doc.text(snoOf(it, n), IX[0] + PAD, ty + PAD + 1, { width: IW[0] - 2 * PAD });
       doc.text(String(it.part_no || ''), IX[1] + PAD, ty + PAD + 1, { width: IW[1] - 2 * PAD });
       doc.text(String(Number(it.qty) % 1 === 0 ? Number(it.qty) : fixed2(it.qty)), IX[2] + PAD, ty + PAD + 1, { width: IW[2] - 2 * PAD });
       doc.text(desc, IX[3] + PAD, ty + PAD + 1, { width: dw });

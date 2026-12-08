@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { paymentTermsText } from '../payments/service.js';
+import { snoOf } from '../quotations/snoLabel.js';
 
 const MARGIN = 36;
 const PAGE_WIDTH = 595.28; // A4 pt
@@ -299,7 +300,7 @@ function drawItemsTable(doc, items, defaultTaxPercent, fonts) {
       doc.fillColor('#000000').fontSize(8);
     }
 
-    doc.font(fonts.reg).text(String(idx + 1), colX.sno + 2, y, { width: COLUMNS.sno.width - 4, align: COLUMNS.sno.align });
+    doc.font(fonts.reg).text(snoOf(it, idx), colX.sno + 2, y, { width: COLUMNS.sno.width - 4, align: COLUMNS.sno.align });
     doc.font(fonts.bold).text(it.part_no || '-', colX.code + 2, y, { width: COLUMNS.code.width - 4, align: COLUMNS.code.align });
     doc.font(fonts.reg).text(it.hsn_sac || '', colX.hsn + 2, y, { width: COLUMNS.hsn.width - 4, align: COLUMNS.hsn.align });
     doc.text(it.description || '', colX.desc + 2, y, { width: COLUMNS.desc.width - 4, align: COLUMNS.desc.align });

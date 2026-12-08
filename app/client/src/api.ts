@@ -489,10 +489,16 @@ export interface QuotationEmailResult {
   message: string;
 }
 
+export type SnoStyle = 'normal' | 'grouped' | 'custom';
+
 export interface QuotationItem {
   id?: number;
   /** Instrument quotation: the line prints in bold as a main unit (migration 006). */
   is_main?: boolean;
+  /** The S.No printed for this line, e.g. "1A" (migration 028); empty = the running number. */
+  item_no?: string | null;
+  /** Sent when saving with the "grouped" S.No style: this line shares the number of the line above. */
+  group_with_above?: boolean;
   /** Unit of the product (Nos, Pkt, ...), joined in by the quotation endpoints. */
   unit?: string | null;
   product_id: number | null;
@@ -587,6 +593,8 @@ export interface Quotation {
   /** 'instrument' prints in the instrument format under instrument_title (migration 006). */
   quotation_type?: 'standard' | 'instrument';
   instrument_title?: string | null;
+  /** How the lines are numbered (migration 028): 1, 2, 3 / 1A, 1B, 2A / typed by the user. Empty = normal. */
+  sno_style?: SnoStyle | null;
   lump_sum_amount?: number | string | null;
   /** Contact chosen for this quotation and a snapshot of its phone and email (migration 004). */
   contact_id?: number | null;

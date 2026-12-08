@@ -10,6 +10,7 @@ import apiCache from '../cache/apiCache.js';
 import { sendRouteError } from '../http/errors.js';
 import { readLumpSum, splitLumpSum, savePricingMode } from '../quotations/lumpSum.js';
 import { readInstrument, saveInstrument } from '../quotations/instrument.js';
+import { readSerialNo, saveSerialNo } from '../quotations/serialNo.js';
 import { requirePoReceived, listPos, createPo, deletePo, updatePo } from '../quotations/poReceived.js';
 import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceStock, invoicesReady, restoreInvoiceStock } from '../quotations/invoices.js';
 import { resolveUserId } from '../db/inventorySchema.js';
@@ -678,6 +679,7 @@ router.post('/', moduleGuard, async (req, res) => {
     // "Add total amount": one total for all items, split across the lines (quotations/lumpSum.js).
     const lumpSum = await readLumpSum(req.body);
     await readInstrument(req.body);
+    const sno = await readSerialNo(req.body);
     const items = lumpSum && Array.isArray(req.body.items) && req.body.items.length ? splitLumpSum(req.body.items, lumpSum) : req.body.items;
     let finalCompanyId = company_id ? Number(company_id) : null;
     if ((!finalCompanyId || isNaN(finalCompanyId)) && (company_name || typeof company_id === 'string')) {
@@ -870,6 +872,7 @@ router.post('/', moduleGuard, async (req, res) => {
         }
       }
       await saveInstrument(qId, req.body);
+      await saveSerialNo(qId, sno);
       return qId;
     });
 
@@ -893,6 +896,7 @@ router.put('/:id', moduleGuard, async (req, res) => {
     const { company_id, company_name, date, tax_percent, notes, discount_type, discount_value, sales_engineer_id, firm_id, branch_id } = req.body;
     const lumpSum = await readLumpSum(req.body);
     await readInstrument(req.body);
+    const sno = await readSerialNo(req.body);
     // The quotation number can be changed while editing; it must stay unique.
     const newNumber = req.body.number !== undefined && req.body.number !== null ? String(req.body.number).trim() : null;
     if (newNumber !== null) {
@@ -1061,6 +1065,7 @@ router.put('/:id', moduleGuard, async (req, res) => {
         }
       }
       await saveInstrument(req.params.id, req.body);
+      await saveSerialNo(req.params.id, sno);
     });
 
     apiCache.invalidateTags(['dashboard', 'products', 'companies']);
@@ -1502,6 +1507,7 @@ async function createModuleQuotation(req, res) {
           `INSERT INTO quotation (
              number, status, created_by_user_id,
              company_id, date, contact_person, opportunity_ref, terms,
+    const sno = await readSerialNo(req.body);
              gross_subtotal, product_discount_total, subtotal_after_product_discounts, net_subtotal, subtotal,
              taxable_amount, tax_percent, tax_amount, total,
              overall_discount_type, overall_discount_value, overall_discount_amount,
@@ -1528,6 +1534,7 @@ async function updateModuleQuotation(req, res) {
       return res.status(400).json({ error: `A quotation that is ${existing.status} cannot be edited.` });
     }
     const q = await buildQuotation(req.body);
+      await saveSerialNo(info.lastInsertRowid, sno);
     await db.transaction(async () => {
       await db
         .prepare(
@@ -1546,8 +1553,10 @@ async function updateModuleQuotation(req, res) {
     apiCache.invalidateTags(['dashboard', 'quotations', 'companies']);
     res.json(await db.prepare(`SELECT * FROM quotation WHERE id = ?`).get(req.params.id));
   } catch (err) {
+    const sno = await readSerialNo(req.body);
     sendRouteError(res, err, 500, 'Unable to save the quotation. Please try again.');
   }
 }
 
 export default router;
+      await saveSerialNo(req.params.id, sno);

@@ -43,6 +43,7 @@ export async function revisionsReady() {
 /** The items of the version being sent back to negotiation, as a plain list for the history. */
 export function snapshotItems(rows) {
   return rows.map((it) => ({
+    ...(it.item_no ? { item_no: it.item_no } : {}),
     part_no: it.part_no || null,
     description: it.description || '',
     qty: Number(it.qty) || 0,

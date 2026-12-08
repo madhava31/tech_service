@@ -17,6 +17,7 @@ import { useAuth } from '../auth';
 import { fmtDay } from '../components/ds/format';
 import { QuotationPayments } from '../components/QuotationPayments';
 import { isPerItemGst, lineGstFigures, lineRate } from '../lib/quotationGst';
+import { snoOf } from '../lib/serialNo';
 
 function formatDate(d: string | null) {
   if (!d) return '-';
@@ -759,7 +760,7 @@ export default function QuotationDetail() {
 
                 return (
                   <tr key={it.id} className="border-b border-line">
-                    <td className="p-2.5 text-subtle">{rowIdx + 1}</td>
+                    <td className="p-2.5 text-subtle">{snoOf(it, rowIdx)}</td>
                     <td className="p-2.5 font-mono text-[12px] text-fg">{it.part_no || '-'}</td>
                     <td className="p-2.5 text-subtle">{it.hsn_sac || '-'}</td>
                     <td className="p-2.5 text-fg">
