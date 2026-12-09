@@ -2306,11 +2306,12 @@ export const api = {
     },
   },
   saleReports: {
-    list: (params?: { warehouseId?: number; status?: string; sourceType?: string; companyId?: number; q?: string; startDate?: string; endDate?: string; limit?: number; offset?: number }) => {
+    list: (params?: { warehouseId?: number; status?: string; sourceType?: string; companyId?: number; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string; limit?: number; offset?: number }) => {
       const q = new URLSearchParams();
       if (params?.warehouseId) q.set('warehouseId', String(params.warehouseId));
       if (params?.status) q.set('status', params.status);
       if (params?.sourceType) q.set('sourceType', params.sourceType);
+      if (params?.invoicePrefix) q.set('invoicePrefix', params.invoicePrefix);
       if (params?.companyId) q.set('companyId', String(params.companyId));
       if (params?.q) q.set('q', params.q);
       if (params?.startDate) q.set('startDate', params.startDate);
@@ -2610,11 +2611,12 @@ export const api = {
     },
 
     /** The full Sale Reports Excel file (reports and their items), with the same filters as the page. */
-    salesReportsUrl: (params: { warehouseId?: number; status?: string; sourceType?: string; q?: string; startDate?: string; endDate?: string } = {}) => {
+    salesReportsUrl: (params: { warehouseId?: number; status?: string; sourceType?: string; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string } = {}) => {
       const q = new URLSearchParams();
       if (params.warehouseId) q.set('warehouseId', String(params.warehouseId));
       if (params.status) q.set('status', params.status);
       if (params.sourceType) q.set('sourceType', params.sourceType);
+      if (params.invoicePrefix) q.set('invoicePrefix', params.invoicePrefix);
       if (params.q) q.set('q', params.q);
       if (params.startDate) q.set('startDate', params.startDate);
       if (params.endDate) q.set('endDate', params.endDate);
@@ -3083,6 +3085,8 @@ export interface SaleReport {
 export interface SaleReportDetailResponse extends SaleReport {
   /** Migration 024. */
   stock_tracked?: boolean;
+  /** Made automatically for an invoice on a quotation: edited through the invoice, not here. */
+  from_invoice?: boolean;
   delivery_challans?: { id: number; number: string }[];
   stock_out?: Record<string, number>;
   company_address?: string | null;
@@ -3100,6 +3104,8 @@ export interface SaleReportDetailResponse extends SaleReport {
 
 export interface SaleReportListResponse {
   reports: SaleReport[];
+  /** Every invoice type in use (the letters an invoice number starts with), with its report count; prefix is null for reports without an invoice number. */
+  invoicePrefixes?: { prefix: string | null; count: number }[];
   total: number;
   limit: number;
   offset: number;

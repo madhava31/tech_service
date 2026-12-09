@@ -213,6 +213,17 @@ export default function SaleReportDetail() {
             </>
           )}
 
+          {report.status === 'CONFIRMED' && !report.from_invoice && (
+            <Link
+              to={`/sale-reports/${report.id}/edit`}
+              className="ts-btn ts-ghost ts-xs"
+              title={noStock ? 'Change the details, items, quantities and prices' : 'Change the details, items, quantities and prices; the stock follows the new quantities'}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </Link>
+          )}
+
           {report.status === 'CONFIRMED' && (
             <Link
               to="/inventory/stock"

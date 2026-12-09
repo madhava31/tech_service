@@ -66,6 +66,11 @@ export default function SaleReportNew() {
   const [sourceMode, setSourceMode] = useState<'INTERNAL_DOCUMENT' | 'DIRECT_EXTERNAL'>('INTERNAL_DOCUMENT');
   // Case 3: the sale is recorded from either source, but its goods are never taken out of stock.
   const [noStock, setNoStock] = useState(false);
+  // Editing a confirmed report: saving brings its stock in line with the new quantities. ownOut is what it took out so far.
+  const [editingConfirmed, setEditingConfirmed] = useState(false);
+  // The GST % the saved report had, when it is opened for editing: the form starts without GST (the original price), see below.
+  const [hadGst, setHadGst] = useState(0);
+  const [ownOut, setOwnOut] = useState<Record<string, number>>({});
 
   // Common Form Fields
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | ''>('');
@@ -129,10 +134,16 @@ export default function SaleReportNew() {
     api.saleReports
       .get(Number(editId))
       .then((rep) => {
-        if (rep.status !== 'DRAFT') {
+        if (rep.status !== 'DRAFT' && rep.status !== 'CONFIRMED') {
           setError(`Cannot edit Sale Report with status '${rep.status}'`);
           return;
         }
+        if (rep.from_invoice) {
+          setError(`This report comes from invoice ${rep.invoice_number}. Edit the invoice on its quotation instead.`);
+          return;
+        }
+        setEditingConfirmed(rep.status === 'CONFIRMED');
+        setOwnOut(rep.stock_out || {});
         setSourceMode(rep.source_type);
         setNoStock(rep.stock_tracked === false);
         setSelectedWarehouseId(rep.warehouse_id);
@@ -140,7 +151,10 @@ export default function SaleReportNew() {
         setInvoiceNumber(rep.invoice_number || '');
         setSourceReference(rep.source_reference || '');
         setNotes(rep.notes || '');
-        setTaxPercent(rep.tax_percent);
+        // A report saved with GST opens without it: the item prices are the original (before-GST) prices, so with GST 0 the
+        // total is that original price. Saving keeps it that way; type a GST % again to keep GST.
+        setHadGst(Number(rep.tax_percent) > 0 ? Number(rep.tax_percent) : 0);
+        setTaxPercent(Number(rep.tax_percent) > 0 ? 0 : rep.tax_percent);
         setCompanyId(rep.company_id);
         setCompanyName(rep.company_name_snapshot);
         setPhoneNumber(rep.phone_number_snapshot || '');
@@ -389,7 +403,9 @@ export default function SaleReportNew() {
       }
       if (noStock) continue; // Case 3 takes nothing out of stock, so the stock on hand does not matter.
       const st = stockMap[it.productId];
-      const available = st ? st.available : 0;
+      // A confirmed report being edited already holds what it took out: that counts as available for it. (With a quotation,
+      // coveredQty already counts everything the order took out, this report included.)
+      const available = (st ? st.available : 0) + (editingConfirmed && !linkedQuotationId ? Number(ownOut[it.productId] || 0) : 0);
       if (q - coveredQty(it.productId) > available) {
         errors.push(
           `Insufficient available stock for ${it.partNo}. Available: ${available}, Requested: ${q}`
@@ -398,7 +414,7 @@ export default function SaleReportNew() {
     }
     return errors;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeItems, stockMap, dcInfo, dcPicks, linkedQuotationId, noStock]);
+  }, [activeItems, stockMap, dcInfo, dcPicks, linkedQuotationId, noStock, editingConfirmed, ownOut]);
 
   // Submit handler: Save Draft or Confirm
   const handleSubmit = async (confirmImmediately: boolean) => {
@@ -432,8 +448,8 @@ export default function SaleReportNew() {
       }
     }
 
-    // If confirming immediately, verify stock availability
-    if (confirmImmediately && stockValidationErrors.length > 0) {
+    // If confirming immediately (or saving a confirmed report, whose stock follows at once), verify stock availability
+    if ((confirmImmediately || editingConfirmed) && stockValidationErrors.length > 0) {
       setError(stockValidationErrors[0]);
       return;
     }
@@ -469,7 +485,7 @@ export default function SaleReportNew() {
       let result;
       if (isEditing) {
         result = await api.saleReports.update(Number(editId), payload);
-        if (confirmImmediately) {
+        if (confirmImmediately && !editingConfirmed) {
           result = await api.saleReports.confirm(Number(editId));
         }
       } else {
@@ -505,7 +521,7 @@ export default function SaleReportNew() {
           </Link>
           <div>
             <h1 className="ts-title ts-title-sm">
-              {isEditing ? `Edit Draft Sale Report` : 'Create New Sale Report'}
+              {editingConfirmed ? 'Edit Confirmed Sale Report' : isEditing ? 'Edit Draft Sale Report' : 'Create New Sale Report'}
             </h1>
             <p className="ts-muted m-0 mt-1.5 text-[14px]">
               Select an internal document or manually record external customer sale
@@ -520,25 +536,66 @@ export default function SaleReportNew() {
           >
             Cancel
           </Link>
-          <button
-            type="button"
-            onClick={() => handleSubmit(false)}
-            disabled={submitting}
-            className="ts-btn ts-ghost ts-xs"
-          >
-            Save as Draft
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSubmit(true)}
-            disabled={submitting}
-            className="ts-btn ts-dark ts-xs"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{noStock ? 'Confirm sale (no stock out)' : 'Confirm & Stock OUT'}</span>
-          </button>
+          {editingConfirmed ? (
+            <button
+              type="button"
+              onClick={() => handleSubmit(false)}
+              disabled={submitting}
+              className="ts-btn ts-dark ts-xs"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{noStock ? 'Save changes' : 'Save changes & update stock'}</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSubmit(false)}
+                disabled={submitting}
+                className="ts-btn ts-ghost ts-xs"
+              >
+                Save as Draft
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSubmit(true)}
+                disabled={submitting}
+                className="ts-btn ts-dark ts-xs"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{noStock ? 'Confirm sale (no stock out)' : 'Confirm & Stock OUT'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {hadGst > 0 && (
+        <div className="ts-card ts-white flex flex-wrap items-center justify-between gap-3" style={{ padding: 12 }}>
+          <p className="m-0 text-[13px]">
+            <b>This report was saved with {hadGst}% GST.</b>{' '}
+            {taxPercent > 0
+              ? `GST is back at ${taxPercent}%.`
+              : 'It is open here without GST, so the total is the original price. Save to remove the GST from this report.'}
+          </p>
+          {taxPercent !== hadGst && (
+            <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setTaxPercent(hadGst)}>
+              Keep {hadGst}% GST
+            </button>
+          )}
+        </div>
+      )}
+
+      {editingConfirmed && (
+        <div className="ts-card ts-white" style={{ padding: 12 }}>
+          <p className="m-0 text-[13px]">
+            <b>This report is confirmed.</b>{' '}
+            {noStock
+              ? 'Change anything and save; no stock moves (Case 3).'
+              : 'Change the items, quantities, prices or details and save: a higher quantity takes the extra units out of stock, a lower one (or a removed item) puts them back.'}
+          </p>
+        </div>
+      )}
 
       {/* Error Alert */}
       {error && (
@@ -560,7 +617,11 @@ export default function SaleReportNew() {
               ))}
             </ul>
             <p className="text-xs text-subtle pt-1">
-              You can still <strong>Save as Draft</strong>, but confirmation will be blocked until inventory is stocked.
+              {editingConfirmed ? (
+                <>The changes can be saved once there is enough stock for the extra quantity.</>
+              ) : (
+                <>You can still <strong>Save as Draft</strong>, but confirmation will be blocked until inventory is stocked.</>
+              )}
             </p>
           </div>
         </div>

@@ -85,6 +85,9 @@ export default function SaleReportList() {
   const [statusFilter, setStatusFilter] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
+  // Invoice type: the letters the invoice number starts with (PE, TS, MT, …); '__none' = no letter prefix (or no invoice number).
+  const [prefixFilter, setPrefixFilter] = useState('');
+  const [prefixes, setPrefixes] = useState<{ prefix: string | null; count: number }[]>([]);
   // 'range': the date range chosen at the top of the app (the default); 'all': every date, so older reports show too.
   const [datePreset, setDatePreset] = useState<'range' | 'all' | 'today' | 'week' | 'month'>('range');
   const [globalDateRange, setGlobalDateRange] = useState<DateRangePreset>(getStoredDateRange);
@@ -154,6 +157,7 @@ export default function SaleReportList() {
         warehouseId: warehouseFilter ? Number(warehouseFilter) : undefined,
         status: statusFilter || undefined,
         sourceType: sourceFilter || undefined,
+        invoicePrefix: prefixFilter || undefined,
         q: searchQuery.trim() || undefined,
         startDate: dateRange.startDate || undefined,
         endDate: dateRange.endDate || undefined,
@@ -163,6 +167,7 @@ export default function SaleReportList() {
 
       setReports(res.reports);
       setTotal(res.total);
+      if (res.invoicePrefixes) setPrefixes(res.invoicePrefixes);
       const s = res.summary;
       if (s) {
         setKpi({
@@ -185,7 +190,7 @@ export default function SaleReportList() {
 
   useEffect(() => {
     fetchReports();
-  }, [page, statusFilter, warehouseFilter, sourceFilter, dateRange, searchQuery]);
+  }, [page, statusFilter, warehouseFilter, sourceFilter, prefixFilter, dateRange, searchQuery]);
 
   // Quick Confirm handler
   const handleQuickConfirm = async () => {
@@ -208,6 +213,7 @@ export default function SaleReportList() {
     setStatusFilter('');
     setWarehouseFilter('');
     setSourceFilter('');
+    setPrefixFilter('');
     setDatePreset('range');
     setPage(1);
   };
@@ -217,6 +223,7 @@ export default function SaleReportList() {
     Boolean(statusFilter) ||
     Boolean(warehouseFilter) ||
     Boolean(sourceFilter) ||
+    Boolean(prefixFilter) ||
     datePreset !== 'range';
 
   return (
@@ -241,6 +248,7 @@ export default function SaleReportList() {
               warehouseId: warehouseFilter ? Number(warehouseFilter) : undefined,
               status: statusFilter || undefined,
               sourceType: sourceFilter || undefined,
+              invoicePrefix: prefixFilter || undefined,
               q: searchQuery.trim() || undefined,
               startDate: dateRange.startDate || undefined,
               endDate: dateRange.endDate || undefined,
@@ -368,6 +376,33 @@ export default function SaleReportList() {
           </div>
         </div>
 
+        {/* Invoice type quick filter: PE, TS, MT, … (the letters an invoice number starts with) */}
+        {prefixes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by invoice type">
+            <span className="text-[12px] text-subtle mr-1">Invoice type</span>
+            {[{ prefix: '', label: 'All', count: prefixes.reduce((n, p) => n + p.count, 0) },
+              ...prefixes.filter((p) => p.prefix).map((p) => ({ prefix: p.prefix as string, label: p.prefix as string, count: p.count })),
+              ...prefixes.filter((p) => !p.prefix).map((p) => ({ prefix: '__none', label: 'No prefix', count: p.count })),
+            ].map((c) => {
+              const on = prefixFilter === c.prefix;
+              return (
+                <button
+                  key={c.prefix || 'all'}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => { setPrefixFilter(c.prefix); setPage(1); }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[12.5px] transition-colors ${
+                    on ? 'bg-ink text-onink border-ink' : 'bg-surface2 border-line2 text-subtle hover:text-fg'
+                  }`}
+                >
+                  <span className="font-semibold">{c.label}</span>
+                  <span className={on ? 'opacity-80' : 'text-faint'}>{c.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Filter Drawer */}
         {isFilterOpen && (
           <div id="sale-report-filters" className="pt-4 border-t border-line2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in slide-in-from-top-1 duration-150">
@@ -453,7 +488,7 @@ export default function SaleReportList() {
       )}
 
       {/* Reports outside the selected dates: the cards count every report, so say why the list has fewer. */}
-      {!loading && datePreset === 'range' && !searchQuery && !statusFilter && !warehouseFilter && !sourceFilter && kpi.totalReports > total && (
+      {!loading && datePreset === 'range' && !searchQuery && !statusFilter && !warehouseFilter && !sourceFilter && !prefixFilter && kpi.totalReports > total && (
         <div className="ts-card ts-white flex flex-wrap items-center justify-between gap-3 text-[13px]">
           <span className="text-subtle">
             Showing reports dated <b className="text-fg">{globalDateRange.label}</b>. {kpi.totalReports - total} more {kpi.totalReports - total === 1 ? 'is' : 'are'} dated outside it.

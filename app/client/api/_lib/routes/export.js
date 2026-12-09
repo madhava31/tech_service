@@ -7,6 +7,7 @@ import { poReceivedReady } from '../quotations/poReceived.js';
 import { revisionsReady } from '../quotations/negotiation.js';
 import { dayFirstDates } from '../export/excelDates.js';
 import { stageSql, isAfterPoStage } from '../quotations/stage.js';
+import { addInvoicePrefixCondition, NO_INVOICE } from '../sales/invoicePrefix.js';
 
 const router = Router();
 
@@ -765,9 +766,10 @@ router.get('/procurement/requirements', async (req, res) => {
  * (status, warehouse, source, search and dates; branch and engineer as before).
  */
 export function saleReportExportWhere(query = {}) {
-  const { branchId, engineerId, warehouseId, status, sourceType, q, startDate, endDate } = query;
+  const { branchId, engineerId, warehouseId, status, sourceType, q, startDate, endDate, invoicePrefix } = query;
   const conditions = [];
   const params = [];
+  addInvoicePrefixCondition(conditions, params, invoicePrefix);
   if (branchId) { conditions.push('sr.branch_id = ?'); params.push(Number(branchId)); }
   if (engineerId) { conditions.push('sr.sales_engineer_id = ?'); params.push(Number(engineerId)); }
   if (warehouseId) { conditions.push('sr.warehouse_id = ?'); params.push(Number(warehouseId)); }
@@ -898,7 +900,7 @@ router.get('/sales/reports', async (req, res) => {
       { header: 'Line Total (₹)', key: 'total_price', type: 'currency', align: 'right', minWidth: 16 },
     ];
 
-    const { status, sourceType, q, startDate, endDate } = req.query;
+    const { status, sourceType, q, startDate, endDate, invoicePrefix } = req.query;
     const buffer = await generateExcelBuffer({
       title: 'TECHNICON SERVICES — SALE REPORTS',
       sheetName: 'Sale Reports',
@@ -907,6 +909,7 @@ router.get('/sales/reports', async (req, res) => {
       filters: {
         Status: status ? label(SALE_STATUS_LABELS, status) : '',
         Source: sourceType ? label(SALE_SOURCE_LABELS, sourceType) : '',
+        'Invoice type': invoicePrefix ? (invoicePrefix === NO_INVOICE ? 'No prefix' : String(invoicePrefix).toUpperCase()) : '',
         Search: q,
         From: startDate,
         To: endDate,

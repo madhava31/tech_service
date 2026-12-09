@@ -361,7 +361,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
   }
 
   // Instrument format (migration 006): a centred, underlined title, then
-  // Part Number | Quantity | Description | INR Total. Main units print in bold. There are no
+  // Part Number | Quantity | Unit | Description | INR Total. Main units print in bold. There are no
   // per-line prices: the total rows below hold the one total. The last column lines up with the
   // total rows' value column.
   function drawInstrumentTable(startY) {
@@ -376,7 +376,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       doc.moveTo(M + (W - tw) / 2, lineY).lineTo(M + (W + tw) / 2, lineY).lineWidth(0.8).strokeColor(TITLE_BLUE).stroke();
       ty = lineY + 10;
     }
-    const IW = [32, 88, 50, W - 32 - 88 - 50 - COL_W[5], COL_W[5]];
+    const IW = [32, 88, 50, 44, W - 32 - 88 - 50 - 44 - COL_W[5], COL_W[5]];
     const IX = IW.reduce((xs, w, i) => [...xs, xs[i] + w], [M]);
     const grid = (atY, h) => {
       doc.lineWidth(0.6).strokeColor('#000').rect(M, atY, W, h).stroke();
@@ -386,8 +386,8 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       const h = 17;
       grid(atY, h);
       doc.font(B).fontSize(8.5).fillColor('#000');
-      ['S.No.', 'Part Number', 'Quantity', 'Description', 'INR Total'].forEach((t, i) =>
-        doc.text(t, IX[i] + PAD, atY + 5, { width: IW[i] - 2 * PAD, align: i === 4 ? 'right' : 'left', lineBreak: false })
+      ['S.No.', 'Part Number', 'Quantity', 'Unit', 'Description', 'INR Total'].forEach((t, i) =>
+        doc.text(t, IX[i] + PAD, atY + 5, { width: IW[i] - 2 * PAD, align: i === 5 ? 'right' : 'left', lineBreak: false })
       );
       return atY + h;
     };
@@ -397,7 +397,8 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       doc.font(font).fontSize(8.5);
       const desc = String(it.product_name || it.description || '');
       const feats = features(it);
-      const dw = IW[3] - 2 * PAD;
+      const dw = IW[4] - 2 * PAD;
+      const unitText = String(it.unit || 'Nos');
       let descH = doc.heightOfString(desc, { width: dw });
       if (feats.length) {
         // The key features sit under the description in small type, as on the standard layout.
@@ -408,21 +409,22 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
         for (const f of feats) descH += featureHeight(doc, f, dw, { regular: R, bold: B });
         doc.font(font).fontSize(8.5);
       }
-      const h = Math.max(descH, doc.heightOfString(String(it.part_no || ''), { width: IW[1] - 2 * PAD })) + 2 * PAD + 2;
+      const h = Math.max(descH, doc.heightOfString(String(it.part_no || ''), { width: IW[1] - 2 * PAD }), doc.heightOfString(unitText, { width: IW[3] - 2 * PAD })) + 2 * PAD + 2;
       if (ty + h > BOTTOM) { doc.addPage(); ty = header(M); }
       grid(ty, h);
       doc.font(font).fontSize(8.5).fillColor('#000');
       doc.text(snoOf(it, n), IX[0] + PAD, ty + PAD + 1, { width: IW[0] - 2 * PAD });
       doc.text(String(it.part_no || ''), IX[1] + PAD, ty + PAD + 1, { width: IW[1] - 2 * PAD });
       doc.text(String(Number(it.qty) % 1 === 0 ? Number(it.qty) : fixed2(it.qty)), IX[2] + PAD, ty + PAD + 1, { width: IW[2] - 2 * PAD });
-      doc.text(desc, IX[3] + PAD, ty + PAD + 1, { width: dw });
+      doc.text(unitText, IX[3] + PAD, ty + PAD + 1, { width: IW[3] - 2 * PAD });
+      doc.text(desc, IX[4] + PAD, ty + PAD + 1, { width: dw });
       if (feats.length) {
         doc.font(B).fontSize(featSize).fillColor('#333');
-        doc.text('Key features:', IX[3] + PAD, doc.y + 4, { width: dw });
+        doc.text('Key features:', IX[4] + PAD, doc.y + 4, { width: dw });
         doc.font(R);
         let fy = doc.y;
         for (const f of feats) {
-          drawFeature(doc, f, IX[3] + PAD, fy, dw, { regular: R, bold: B }); // words marked **like this** print in bold
+          drawFeature(doc, f, IX[4] + PAD, fy, dw, { regular: R, bold: B }); // words marked **like this** print in bold
           fy = doc.y;
         }
         doc.fillColor('#000');

@@ -6,6 +6,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
+import { addInvoicePrefixCondition, PREFIX_SQL } from '../sales/invoicePrefix.js';
 
 const router = Router();
 
@@ -77,10 +78,12 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     // Invoices recorded on quotations appear here too: add the reports of any that do not have one yet.
     await syncInvoiceReports();
-    const { warehouseId, status, sourceType, companyId, q, startDate, endDate, limit = 50, offset = 0 } = req.query;
+    const { warehouseId, status, sourceType, companyId, q, startDate, endDate, invoicePrefix, limit = 50, offset = 0 } = req.query;
 
     const conditions = [];
     const params = [];
+    // Invoice type: the letters the invoice number starts with (PE, TS, MT, …).
+    addInvoicePrefixCondition(conditions, params, invoicePrefix);
 
     if (warehouseId) {
       conditions.push(`sr.warehouse_id = ?`);
@@ -162,7 +165,13 @@ router.get('/', requireAuth, async (req, res) => {
       `)
       .get();
 
+    // Every invoice type in use (with how many reports each has), for the filter's choices.
+    const prefixRows = await db
+      .prepare(`SELECT ${PREFIX_SQL} AS prefix, COUNT(*) AS n FROM sale_report sr GROUP BY 1 ORDER BY 1 NULLS LAST`)
+      .all();
+
     res.json({
+      invoicePrefixes: prefixRows.map((r) => ({ prefix: r.prefix, count: Number(r.n || 0) })),
       reports: reports.map((r) => ({
         id: r.id,
         report_number: r.report_number,
@@ -477,6 +486,7 @@ router.get('/:id', requireAuth, async (req, res) => {
         .all(`{${REF.SR},${REF.SR_REMOVED}}`, String(reportId));
       stockInfo = {
         stock_tracked: !!report.stock_tracked,
+        from_invoice: isInvoiceReport(report),
         delivery_challans: dcs,
         stock_out: Object.fromEntries(moves.map((m) => [m.product_id, Number(m.qty)])),
       };
@@ -725,7 +735,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 /**
  * PUT /api/sale-reports/:id
- * Update an existing DRAFT Sale Report
+ * Update a DRAFT or CONFIRMED Sale Report (a confirmed one also re-balances its stock)
  */
 router.put('/:id', requireAuth, async (req, res) => {
   try {
@@ -733,7 +743,11 @@ router.put('/:id', requireAuth, async (req, res) => {
     const existing = await db.prepare(`SELECT * FROM sale_report WHERE id = ?`).get(reportId);
 
     if (!existing) return res.status(404).json({ error: 'Sale report not found' });
-    if (existing.status !== 'DRAFT') return res.status(400).json({ error: `Cannot edit report with status '${existing.status}'` });
+    // Drafts and confirmed reports can be edited. A confirmed report's stock is brought in line with the new lines below.
+    if (existing.status !== 'DRAFT' && existing.status !== 'CONFIRMED') return res.status(400).json({ error: `Cannot edit report with status '${existing.status}'` });
+    if (isInvoiceReport(existing)) {
+      return res.status(409).json({ error: `This report comes from invoice ${existing.invoice_number}. Edit the invoice on its quotation instead.` });
+    }
 
     const {
       companyId,
@@ -786,6 +800,9 @@ router.put('/:id', requireAuth, async (req, res) => {
       }
     }
 
+    const restock = existing.status === 'CONFIRMED' && existing.stock_tracked && (await dcStockReady());
+    const userId = restock ? await resolveUserId(req.user) : null;
+    const stock = await db.transaction(async () => {
     await db.prepare(`
       UPDATE sale_report SET
         company_id = ?, company_name_snapshot = ?, invoice_number = ?,
@@ -836,8 +853,13 @@ router.put('/:id', requireAuth, async (req, res) => {
     if ((await dcStockReady()) && dcIdsOf(req.body) !== undefined) {
       await saveDcLinks(reportId, dcIdsOf(req.body), existing.source_quotation_id);
     }
+    // A confirmed report: take out what the new quantities need more, put back what they need less (a shortage undoes the edit).
+    if (!restock) return null;
+    const updated = await db.prepare(`SELECT * FROM sale_report WHERE id = ?`).get(reportId);
+    return applyReportStock(updated, userId);
+    });
 
-    res.json({ id: reportId, status: 'DRAFT' });
+    res.json({ id: reportId, status: existing.status, stock: stock ? { out: stock.out, back: stock.back } : null });
   } catch (err) {
     console.error('Failed to update sale report:', err);
     sendRouteError(res, err, 400, 'Failed to update sale report');
