@@ -213,7 +213,7 @@ export default function SaleReportDetail() {
             </>
           )}
 
-          {report.status === 'CONFIRMED' && !report.from_invoice && (
+          {report.status === 'CONFIRMED' && (
             <Link
               to={`/sale-reports/${report.id}/edit`}
               className="ts-btn ts-ghost ts-xs"

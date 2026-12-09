@@ -70,6 +70,8 @@ export default function SaleReportNew() {
   const [editingConfirmed, setEditingConfirmed] = useState(false);
   // The GST % the saved report had, when it is opened for editing: the form starts without GST (the original price), see below.
   const [hadGst, setHadGst] = useState(0);
+  // Made automatically from an invoice: editable, but its invoice number is fixed (it ties the report to the invoice).
+  const [fromInvoice, setFromInvoice] = useState(false);
   const [ownOut, setOwnOut] = useState<Record<string, number>>({});
 
   // Common Form Fields
@@ -138,10 +140,7 @@ export default function SaleReportNew() {
           setError(`Cannot edit Sale Report with status '${rep.status}'`);
           return;
         }
-        if (rep.from_invoice) {
-          setError(`This report comes from invoice ${rep.invoice_number}. Edit the invoice on its quotation instead.`);
-          return;
-        }
+        setFromInvoice(Boolean(rep.from_invoice));
         setEditingConfirmed(rep.status === 'CONFIRMED');
         setOwnOut(rep.stock_out || {});
         setSourceMode(rep.source_type);
@@ -817,6 +816,8 @@ export default function SaleReportNew() {
               placeholder="e.g. INV-2026-001 or External Ref"
               value={invoiceNumber}
               onChange={(e) => setInvoiceNumber(e.target.value)}
+              readOnly={fromInvoice}
+              title={fromInvoice ? 'This report was made from the invoice; its number cannot change here' : undefined}
               className="ts-fi"
             />
           </div>

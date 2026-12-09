@@ -745,14 +745,15 @@ router.put('/:id', requireAuth, async (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Sale report not found' });
     // Drafts and confirmed reports can be edited. A confirmed report's stock is brought in line with the new lines below.
     if (existing.status !== 'DRAFT' && existing.status !== 'CONFIRMED') return res.status(400).json({ error: `Cannot edit report with status '${existing.status}'` });
-    if (isInvoiceReport(existing)) {
-      return res.status(409).json({ error: `This report comes from invoice ${existing.invoice_number}. Edit the invoice on its quotation instead.` });
-    }
+    // A report made automatically from an invoice can be edited too (prices, GST, items…): it is a copy, the invoice itself is
+    // not changed. Its invoice number stays as it is, because that number is what ties it to the invoice (a different number
+    // would make Sale Reports create the invoice's report again).
+    const fromInvoice = isInvoiceReport(existing);
 
     const {
       companyId,
       companyName,
-      invoiceNumber,
+      invoiceNumber: bodyInvoiceNumber,
       saleDate,
       phoneNumber,
       warehouseId,
@@ -783,6 +784,8 @@ router.put('/:id', requireAuth, async (req, res) => {
         totalPrice: lineTotal,
       });
     }
+
+    const invoiceNumber = fromInvoice ? existing.invoice_number : bodyInvoiceNumber;
 
     // A sale report from an external PO or PI carries no GST.
     const taxP = (sourceType || existing.source_type) === 'DIRECT_EXTERNAL' ? 0 : Number(taxPercent) || 0;
@@ -826,7 +829,8 @@ router.put('/:id', requireAuth, async (req, res) => {
       taxP,
       taxAmount,
       totalAmount,
-      notes ? notes.trim() : null,
+      // The note marks the report as made from its invoice (so deleting the invoice removes it): it is kept as it is.
+      fromInvoice ? existing.notes : notes ? notes.trim() : null,
       reportId
     );
 
