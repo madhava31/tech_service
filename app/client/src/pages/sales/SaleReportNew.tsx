@@ -64,6 +64,8 @@ export default function SaleReportNew() {
 
   // Mode: INTERNAL_DOCUMENT or DIRECT_EXTERNAL
   const [sourceMode, setSourceMode] = useState<'INTERNAL_DOCUMENT' | 'DIRECT_EXTERNAL'>('INTERNAL_DOCUMENT');
+  // Case 3: the sale is recorded from either source, but its goods are never taken out of stock.
+  const [noStock, setNoStock] = useState(false);
 
   // Common Form Fields
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | ''>('');
@@ -132,6 +134,7 @@ export default function SaleReportNew() {
           return;
         }
         setSourceMode(rep.source_type);
+        setNoStock(rep.stock_tracked === false);
         setSelectedWarehouseId(rep.warehouse_id);
         setSaleDate(rep.sale_date);
         setInvoiceNumber(rep.invoice_number || '');
@@ -384,6 +387,7 @@ export default function SaleReportNew() {
       if (q <= 0) {
         errors.push(`Item '${it.partNo}': Quantity must be greater than zero`);
       }
+      if (noStock) continue; // Case 3 takes nothing out of stock, so the stock on hand does not matter.
       const st = stockMap[it.productId];
       const available = st ? st.available : 0;
       if (q - coveredQty(it.productId) > available) {
@@ -394,7 +398,7 @@ export default function SaleReportNew() {
     }
     return errors;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeItems, stockMap, dcInfo, dcPicks, linkedQuotationId]);
+  }, [activeItems, stockMap, dcInfo, dcPicks, linkedQuotationId, noStock]);
 
   // Submit handler: Save Draft or Confirm
   const handleSubmit = async (confirmImmediately: boolean) => {
@@ -451,7 +455,8 @@ export default function SaleReportNew() {
         notes: notes.trim() || undefined,
         taxPercent: effectiveTax,
         // The challans ticked for a report without a quotation.
-        dcIds: linkedQuotationId ? [] : dcPicks,
+        dcIds: linkedQuotationId || noStock ? [] : dcPicks,
+        ...(noStock ? { noStock: true } : {}),
         items: activeItems.map((it) => ({
           productId: it.productId,
           partNo: it.partNo,
@@ -530,7 +535,7 @@ export default function SaleReportNew() {
             className="ts-btn ts-dark ts-xs"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>Confirm & Stock OUT</span>
+            <span>{noStock ? 'Confirm sale (no stock out)' : 'Confirm & Stock OUT'}</span>
           </button>
         </div>
       </div>
@@ -562,7 +567,13 @@ export default function SaleReportNew() {
       )}
 
       {/* Delivery challans of this order */}
-      {dcInfo && (linkedQuotationId || companyName.trim()) && (
+      {noStock && (
+        <div className="ts-card ts-white" style={{ padding: 12 }}>
+          <p className="m-0 text-[13px]"><b>Case 3 · No stock out.</b> This sale is recorded (revenue, sales reports) but nothing is taken out of the warehouse, now or when it is confirmed.</p>
+        </div>
+      )}
+
+      {!noStock && dcInfo && (linkedQuotationId || companyName.trim()) && (
         <div className="ts-card ts-white flex flex-col gap-2" style={{ padding: 12 }}>
           {linkedQuotationId ? (
             dcInfo.challans.length ? (
@@ -597,14 +608,32 @@ export default function SaleReportNew() {
           <div className="max-w-full overflow-x-auto no-scrollbar rounded-full">
             <Seg
               label="Sale report source"
-              value={sourceMode}
+              value={noStock ? 'NO_STOCK' : sourceMode}
               options={[
                 { value: 'INTERNAL_DOCUMENT', label: 'Case 1 · From quotation, PO or PI' },
                 { value: 'DIRECT_EXTERNAL', label: 'Case 2 · Direct external PO or PI' },
+                { value: 'NO_STOCK', label: 'Case 3 · No stock out' },
               ]}
-              onChange={(v) => { setSourceMode(v as typeof sourceMode); setLineItems([]); }}
+              onChange={(v) => {
+                if (v === 'NO_STOCK') { setNoStock(true); return; } // keeps the source and lines already chosen
+                setNoStock(false);
+                if (v !== sourceMode) { setSourceMode(v as typeof sourceMode); setLineItems([]); }
+              }}
             />
           </div>
+          {noStock && (
+            <div className="mt-3 max-w-full overflow-x-auto no-scrollbar rounded-full">
+              <Seg
+                label="Case 3 source"
+                value={sourceMode}
+                options={[
+                  { value: 'INTERNAL_DOCUMENT', label: 'From quotation, PO or PI' },
+                  { value: 'DIRECT_EXTERNAL', label: 'Direct external PO or PI (no GST)' },
+                ]}
+                onChange={(v) => { if (v !== sourceMode) { setSourceMode(v as typeof sourceMode); setLineItems([]); } }}
+              />
+            </div>
+          )}
         </div>
       )}
 

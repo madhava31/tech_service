@@ -551,6 +551,9 @@ router.post('/', requireAuth, async (req, res) => {
     const taxPercent = req.body.taxPercent !== undefined ? req.body.taxPercent : (req.body.tax_percent !== undefined ? req.body.tax_percent : 18);
     const items = req.body.items || [];
     const confirmImmediately = req.body.confirmImmediately || req.body.confirm_immediately || req.body.status === 'CONFIRMED' || false;
+    // Case 3: the sale is recorded (revenue, reports) but its goods are never taken out of stock. The report then stays
+    // stock_tracked = FALSE, so confirming, cancelling and deleting it never move stock either.
+    const noStock = req.body.noStock === true || req.body.no_stock === true;
 
     if (!warehouseId) return res.status(400).json({ error: 'Warehouse is required' });
 
@@ -641,7 +644,7 @@ router.post('/', requireAuth, async (req, res) => {
       if (eng) validatedSalesEngineerId = eng.id;
     }
 
-    const withStock = await dcStockReady();
+    const withStock = !noStock && (await dcStockReady());
     const reportId = await db.transaction(async () => {
     const insertedReport = await db.prepare(`
       INSERT INTO sale_report (
@@ -713,7 +716,7 @@ router.post('/', requireAuth, async (req, res) => {
     return reportId;
     });
 
-    res.status(201).json({ id: reportId, report_number: reportNumber, status });
+    res.status(201).json({ id: reportId, report_number: reportNumber, status, stock_tracked: withStock });
   } catch (err) {
     console.error('Failed to create sale report:', err);
     sendRouteError(res, err, 400, 'Failed to create sale report');

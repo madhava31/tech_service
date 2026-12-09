@@ -154,6 +154,10 @@ export default function SaleReportDetail() {
     );
   }
 
+  // Case 3 (and reports made before stock was tracked): confirming never takes the goods out of stock.
+  const noStock = report.stock_tracked === false;
+  const confirmLabel = noStock ? 'Confirm sale (no stock out)' : 'Confirm & Stock OUT';
+
   return (
     <div className="ts-page-pad flex flex-col gap-4 pb-6 min-w-0">
       {/* Top Navigation & Status Header */}
@@ -204,7 +208,7 @@ export default function SaleReportDetail() {
                 className="ts-btn ts-dark ts-xs"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Confirm & Stock OUT</span>
+                <span>{confirmLabel}</span>
               </button>
             </>
           )}
@@ -226,10 +230,14 @@ export default function SaleReportDetail() {
         <div className="ts-okbox flex items-start gap-3.5">
           <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-good" />
           <div className="space-y-1">
-            <p className="font-semibold text-fg">Stock Outward Completed & Audited</p>
+            <p className="font-semibold text-fg">{noStock ? 'Sale Confirmed · No Stock Out' : 'Stock Outward Completed & Audited'}</p>
             <p className="text-[13px] text-good opacity-80">
-              This Sale Report was confirmed on {formatDateTime(report.confirmed_at)} by {report.confirmed_by_username || 'Staff'}.
-              Physical stock has been deducted from <strong>{report.warehouse_name} ({report.warehouse_code})</strong>.
+              This Sale Report was confirmed on {formatDateTime(report.confirmed_at)} by {report.confirmed_by_username || 'Staff'}.{' '}
+              {noStock ? (
+                <>No stock was taken out of the warehouse for it.</>
+              ) : (
+                <>Physical stock has been deducted from <strong>{report.warehouse_name} ({report.warehouse_code})</strong>.</>
+              )}
             </p>
           </div>
         </div>
@@ -242,7 +250,11 @@ export default function SaleReportDetail() {
           <div className="space-y-1">
             <p className="font-semibold text-fg">Staged Draft Sale Report</p>
             <p className="text-xs text-warn">
-              No physical stock has been deducted yet. Review the details and click <strong>Confirm & Stock OUT</strong> to finalize the transaction and update physical warehouse balances.
+              {noStock ? (
+                <>Case 3 · No stock out: confirming records the sale and takes nothing out of the warehouse.</>
+              ) : (
+                <>No physical stock has been deducted yet. Review the details and click <strong>Confirm & Stock OUT</strong> to finalize the transaction and update physical warehouse balances.</>
+              )}
             </p>
           </div>
         </div>
@@ -297,6 +309,7 @@ export default function SaleReportDetail() {
               <span className="text-subtle">Source Type:</span>
               <span className="font-medium text-fg">
                 {report.source_type === 'INTERNAL_DOCUMENT' ? 'Internal Document' : 'Direct External'}
+                {noStock && ' · No stock out'}
               </span>
             </div>
             <div className="flex justify-between">
@@ -487,7 +500,7 @@ export default function SaleReportDetail() {
                       </>
                     ) : (
                       <span className="text-subtle font-sans text-[11px] block max-w-[180px]">
-                        {(report.delivery_challans?.length || 0) > 0 ? 'Taken out by the delivery challan' : 'No stock movement recorded'}
+                        {noStock ? 'Not taken out of stock' : (report.delivery_challans?.length || 0) > 0 ? 'Taken out by the delivery challan' : 'No stock movement recorded'}
                       </span>
                     )}
                   </div>
@@ -497,9 +510,13 @@ export default function SaleReportDetail() {
           </div>
         ) : (
           <div className="p-4 bg-tile border border-line2 rounded-lg text-xs text-subtle space-y-1">
-            <p className="font-semibold text-fg">No physical deduction yet.</p>
+            <p className="font-semibold text-fg">{noStock ? 'No stock out for this sale.' : 'No physical deduction yet.'}</p>
             <p>
-              Once confirmed, on-hand quantity for these {report.items.length} products will be decremented in warehouse <strong>{report.warehouse_name}</strong> and logged in the inventory movement ledger.
+              {noStock ? (
+                <>Case 3: confirming does not change the stock of these {report.items.length} products.</>
+              ) : (
+                <>Once confirmed, on-hand quantity for these {report.items.length} products will be decremented in warehouse <strong>{report.warehouse_name}</strong> and logged in the inventory movement ledger.</>
+              )}
             </p>
           </div>
         )}
@@ -543,7 +560,11 @@ export default function SaleReportDetail() {
             </div>
 
             <p className="text-xs text-subtle">
-              This will execute an <strong>atomic STOCK OUT</strong>, deducting physical stock for all {report.items.length} items. This action cannot be confirmed twice.
+              {noStock ? (
+                <>This records the sale only (Case 3): <strong>no stock is taken out</strong>. This action cannot be confirmed twice.</>
+              ) : (
+                <>This will execute an <strong>atomic STOCK OUT</strong>, deducting physical stock for all {report.items.length} items. This action cannot be confirmed twice.</>
+              )}
             </p>
 
             {error && (
@@ -567,7 +588,7 @@ export default function SaleReportDetail() {
                 disabled={actionLoading}
                 className="ts-btn ts-dark ts-xs"
               >
-                {actionLoading ? 'Deducting Stock...' : 'Confirm & Stock OUT'}
+                {actionLoading ? (noStock ? 'Confirming...' : 'Deducting Stock...') : confirmLabel}
               </button>
             </div>
           </div>
