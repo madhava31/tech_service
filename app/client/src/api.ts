@@ -1013,6 +1013,48 @@ export interface PerformaInvoice {
   total?: number;
   /** The customer's PO number(s) and date(s) this PI is raised against. */
   po_refs?: { po_number: string; po_date: string | null }[];
+  /** True when the PI has its own edited customer and items (migration 029) instead of its quotation's. */
+  edited?: boolean;
+}
+
+/** A performa invoice as the edit page reads it: the customer and lines it prints (its own copy, or the quotation's). */
+export interface PerformaInvoiceDetail extends PerformaInvoice {
+  company_address?: string | null;
+  company_state?: string | null;
+  company_gstin?: string | null;
+  company_phone?: string | null;
+  contact_person?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  tax_percent?: number | string | null;
+  subtotal?: number | string | null;
+  items: {
+    id: number;
+    part_no?: string | null;
+    description?: string | null;
+    product_name?: string | null;
+    hsn_sac?: string | null;
+    make?: string | null;
+    unit?: string | null;
+    qty: number | string;
+    price?: number | string | null;
+    amount?: number | string | null;
+    discount_type?: string | null;
+    discount_value?: number | string | null;
+    discount_percent?: number | string | null;
+  }[];
+}
+
+/** What the PI edit page saves: the number and date, and the PI's own customer, GST and lines. */
+export interface PerformaInvoiceEditPayload {
+  number: string;
+  date: string;
+  customer: {
+    name: string; address: string; state: string; gstin: string; phone: string;
+    contact_person: string; contact_phone: string; contact_email: string;
+  };
+  tax_percent: number;
+  items: { part_no: string; description: string; hsn_sac: string; make: string; unit: string; qty: number; price: number; discount_percent: number }[];
 }
 
 export interface QuotationFollowUp {
@@ -1694,12 +1736,18 @@ export const api = {
       const qs = params?.quotation_id ? `?quotation_id=${encodeURIComponent(params.quotation_id)}` : '';
       return request<PerformaInvoice[]>(`/performa-invoices${qs}`);
     },
-    get: (id: number) => request<PerformaInvoice>(`/performa-invoices/${id}`),
+    get: (id: number) => request<PerformaInvoiceDetail>(`/performa-invoices/${id}`),
     create: (data: { quotation_id: number; purchase_order_id?: number; date?: string }) =>
       request<PerformaInvoice>('/performa-invoices', { method: 'POST', body: JSON.stringify(data) }),
     /** Changes the PI number and date; the PDF shows the change at once. */
     update: (id: number, data: { number: string; date: string }) =>
       request<PerformaInvoice>(`/performa-invoices/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    /** Saves the PI's own edited copy: number, date, customer, GST and lines. The quotation is not changed. */
+    updateFull: (id: number, data: PerformaInvoiceEditPayload) =>
+      request<PerformaInvoice>(`/performa-invoices/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    /** Goes back to printing the customer and lines of the quotation (the PI's own copy is dropped). */
+    resetToQuotation: (id: number, data: { number: string; date: string }) =>
+      request<PerformaInvoice>(`/performa-invoices/${id}`, { method: 'PUT', body: JSON.stringify({ ...data, reset: true }) }),
     delete: (id: number) =>
       request<{ success: boolean; id: number; message?: string }>(`/performa-invoices/${id}`, { method: 'DELETE' }),
     pdfUrl: (id: number) => `${BASE}/performa-invoices/${id}/pdf`,

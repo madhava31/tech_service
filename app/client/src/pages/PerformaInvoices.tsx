@@ -8,7 +8,6 @@ import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName, showToast } from '../lib/savePdf';
 import { Pagination } from '../components/Pagination';
 import { ExpandableSearch } from '../components/ExpandableSearch';
-import { PIEditModal } from '../components/PIEditModal';
 
 const PAGE_SIZE = 20;
 
@@ -59,7 +58,6 @@ export default function PerformaInvoices() {
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [page, setPage] = useState(1);
-  const [editing, setEditing] = useState<PerformaInvoice | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const load = () => api.performaInvoices.list().then(setRows).catch((e) => setError(e.message));
@@ -270,14 +268,13 @@ export default function PerformaInvoices() {
                       <span className={`ts-st ts-${String(pi.status).toLowerCase().replace(/\s+/g, '_')}`}>{pi.status}</span>
                     </td>
                     <td className="p-[11px_10px] text-right">
-                      <button
-                        type="button"
-                        onClick={() => setEditing(pi)}
-                        className="mr-3 cursor-pointer border-0 bg-transparent p-0 text-[12px] text-subtle hover:text-fg hover:underline"
-                        title="Change the PI number or date"
+                      <Link
+                        to={`/performa-invoices/${pi.id}/edit`}
+                        className="mr-3 text-[12px] text-subtle hover:text-fg hover:underline"
+                        title="Change the PI number, date, customer, items, prices and GST"
                       >
                         Edit
-                      </button>
+                      </Link>
                       <a
                         href={api.performaInvoices.pdfUrl(pi.id)}
                         target="_blank"
@@ -315,8 +312,6 @@ export default function PerformaInvoices() {
           </table>
         </div>
       </section>
-
-      {editing && <PIEditModal pi={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
 
       {/* Pagination Footer */}
       <Pagination page={currentPage} totalPages={totalPages} onPageChange={setPage} />

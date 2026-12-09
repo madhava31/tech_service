@@ -9,7 +9,6 @@ import { POReceivedModal } from '../components/POReceivedModal';
 import { InvoiceModal } from '../components/InvoiceModal';
 import { EditPoReceivedModal } from '../components/EditPoReceivedModal';
 import { dispatchState } from '../lib/dispatch';
-import { PIEditModal } from '../components/PIEditModal';
 import { NegotiateModal } from '../components/NegotiateModal';
 import { quotationStatusLabel, quotationStage, quotationStageClass } from '../lib/quotationStatus';
 import { isManualOrderNumber } from '../lib/manualOrder';
@@ -59,7 +58,6 @@ export default function QuotationDetail() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [dispatchPrefill, setDispatchPrefill] = useState<Record<number, number> | null>(null);
   const dispatchHandled = useRef(false);
-  const [editingPi, setEditingPi] = useState<PerformaInvoice | null>(null);
   // Price negotiation: the history of what was sent in each round (migration 010; empty until it is applied).
   const [revs, setRevs] = useState<QuotationRevisionList | null>(null);
   const [negotiateOpen, setNegotiateOpen] = useState(false);
@@ -612,7 +610,6 @@ export default function QuotationDetail() {
         <EditPoReceivedModal quotationId={quotationId} poId={editPoId} onClose={() => setEditPoId(null)} onSaved={() => { setEditPoId(null); load(); }} />
       )}
 
-      {editingPi && <PIEditModal pi={editingPi} onClose={() => setEditingPi(null)} onSaved={() => { setEditingPi(null); load(); }} />}
 
       {invModalOpen && quotation && invList && (
         <InvoiceModal
@@ -965,7 +962,7 @@ export default function QuotationDetail() {
                     )}
                   </div>
                   <span className="flex items-center gap-3">
-                    <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setEditingPi(pi)} title="Change the PI number or date">Edit</button>
+                    <Link to={`/performa-invoices/${pi.id}/edit`} className="ts-btn ts-ghost ts-xs" title="Change the PI number, date, customer, items, prices and GST">Edit</Link>
                     {user?.role === 'admin' && (
                       <button
                         type="button"

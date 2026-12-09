@@ -3,15 +3,11 @@ import db from '../db/index.js';
 import { nextNumber } from '../db/numbering.js';
 import { streamPerformaInvoicePdf } from '../pdf/documents.js';
 import { loadPoRefs } from '../quotations/poRefs.js';
+import { PiEditError, piContentReady, parsePiContent, applyPiContent, contentTotals } from '../pi/content.js';
 
 const router = Router();
 
-export class PiEditError extends Error {
-  constructor(message, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export { PiEditError };
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -60,7 +56,10 @@ async function fullPI(id) {
   const items = await db.prepare(`SELECT * FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(pi.quotation_id);
   // The customer's PO number(s) and date(s): the PI is raised against them, not against the quotation.
   pi.po_refs = (await loadPoRefs([pi.quotation_id])).get(Number(pi.quotation_id)) || [];
-  return { pi, items };
+  // The PI's own edited copy (migration 029), when it has one, replaces the customer and lines of the quotation.
+  const { content, ...rest } = pi;
+  const applied = applyPiContent(rest, items, content);
+  return { pi: applied.pi, items: applied.items };
 }
 
 router.get('/', async (req, res) => {
@@ -75,7 +74,14 @@ router.get('/', async (req, res) => {
       )
       .all();
     const refs = await loadPoRefs(rows.map((r) => r.quotation_id));
-    res.json(rows.map((r) => ({ ...r, po_refs: refs.get(Number(r.quotation_id)) || [] })));
+    res.json(
+      rows.map(({ content, ...r }) => ({
+        ...r,
+        // An edited PI shows its own customer and total.
+        ...(content && Array.isArray(content.items) ? { company_name: content.customer?.name ?? r.company_name, total: contentTotals(content).total, edited: true } : {}),
+        po_refs: refs.get(Number(r.quotation_id)) || [],
+      }))
+    );
   } catch (err) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
   }
@@ -112,8 +118,9 @@ router.post('/', async (req, res) => {
 });
 
 /**
- * PUT /api/performa-invoices/:id  { number, date }
- * Changes the PI number and date. The PDF reads them from here, so it shows the change at once. The numbering of new PIs
+ * PUT /api/performa-invoices/:id  { number, date }  or  { number, date, customer, tax_percent, items }  or  { number, date, reset: true }
+ * Changes the PI number and date; with customer and items it also saves the PI's own edited copy (migration 029) of the
+ * customer, lines and GST, so the PI can be corrected without touching its quotation; reset goes back to the quotation's. The PDF reads them from here, so it shows the change at once. The numbering of new PIs
  * continues from the highest number of the year, so a PI renamed to TSPI2627/49 makes the next one TSPI2627/50.
  * Allowed for an admin and for the sales person who made the quotation.
  */
@@ -129,16 +136,29 @@ router.put('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Only an admin or the sales person who made the quotation can edit this PI.' });
     }
     let edit;
+    let content;
+    // reset: go back to printing from the quotation. items: save the edited copy. Neither: only the number and date change.
+    const resetCopy = req.body?.reset === true;
+    const wantsCopy = !resetCopy && req.body && typeof req.body === 'object' && req.body.items !== undefined;
     try {
       edit = parsePiEdit(req.body);
+      if (wantsCopy) content = parsePiContent(req.body);
     } catch (err) {
       if (err instanceof PiEditError) return res.status(err.status).json({ error: err.message });
       throw err;
     }
+    if ((wantsCopy || resetCopy) && !(await piContentReady())) {
+      return res.status(503).json({ error: 'Editing the customer and items of a PI needs a database update (migration 029) that has not been applied yet. Please contact your administrator.', code: 'MIGRATION_REQUIRED' });
+    }
     const clash = await db.prepare(`SELECT id FROM performa_invoice WHERE LOWER(BTRIM(number)) = LOWER(?) AND id <> ?`).get(edit.number, id);
     if (clash) return res.status(409).json({ error: `The PI number ${edit.number} is already used by another PI.` });
-    await db.prepare(`UPDATE performa_invoice SET number = ?, date = ? WHERE id = ?`).run(edit.number, edit.date, id);
-    res.json(await db.prepare(`SELECT * FROM performa_invoice WHERE id = ?`).get(id));
+    if (wantsCopy || resetCopy) {
+      await db.prepare(`UPDATE performa_invoice SET number = ?, date = ?, content = ?::jsonb WHERE id = ?`).run(edit.number, edit.date, content ? JSON.stringify(content) : null, id);
+    } else {
+      await db.prepare(`UPDATE performa_invoice SET number = ?, date = ? WHERE id = ?`).run(edit.number, edit.date, id);
+    }
+    const saved = await db.prepare(`SELECT * FROM performa_invoice WHERE id = ?`).get(id);
+    if (saved && 'content' in saved) { const { content: c, ...row } = saved; res.json({ ...row, edited: !!c }); } else res.json(saved);
   } catch (err) {
     if (err?.code === '23505') return res.status(409).json({ error: 'That PI number is already used by another PI.' });
     res.status(500).json({ error: 'Unable to save the PI. Please try again.' });

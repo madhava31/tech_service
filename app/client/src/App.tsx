@@ -28,6 +28,7 @@ const DeliveryChallanPreview = lazy(() => import('./pages/DeliveryChallanPreview
 const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const SentPoForm = lazy(() => import('./pages/SentPoForm'));
 const PerformaInvoices = lazy(() => import('./pages/PerformaInvoices'));
+const PerformaInvoiceEdit = lazy(() => import('./pages/PerformaInvoiceEdit'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InactiveCustomers = lazy(() => import('./pages/InactiveCustomers'));
 const AwaitingCustomerResponse = lazy(() => import('./pages/AwaitingCustomerResponse'));
@@ -136,6 +137,7 @@ export default function App() {
             <Route path="/purchase-orders/sent/:id/edit" element={<SentPoForm />} />
             <Route path="/purchase-orders/:id" element={<PurchaseOrders />} />
             <Route path="/performa-invoices" element={<PerformaInvoices />} />
+            <Route path="/performa-invoices/:id/edit" element={<PerformaInvoiceEdit />} />
             <Route path="/performa-invoices/:id" element={<PerformaInvoices />} />
             <Route path="/sale-reports" element={<SaleReportList />} />
             <Route path="/sale-reports/new" element={<SaleReportNew />} />
