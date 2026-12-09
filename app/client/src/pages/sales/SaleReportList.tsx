@@ -466,6 +466,22 @@ export default function SaleReportList() {
 
       {/* Reports Table */}
       <div className="ts-card ts-white ts-tbl ts-tcard">
+        {/* Page buttons above the list too, so the next page is found without scrolling to the bottom. */}
+        {total > PAGE_SIZE && (
+          <div className="pb-3 mb-2 border-b border-line flex flex-wrap gap-3 justify-between items-center">
+            <span className="text-xs text-subtle">
+              Showing {(page - 1) * PAGE_SIZE + 1} to {Math.min(page * PAGE_SIZE, total)} of {total} reports · Page {page} of {Math.ceil(total / PAGE_SIZE)}
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="ts-btn ts-ghost ts-xs" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                ← Previous page
+              </button>
+              <button type="button" className="ts-btn ts-dark ts-xs" disabled={page >= Math.ceil(total / PAGE_SIZE)} onClick={() => setPage(page + 1)}>
+                Next page →
+              </button>
+            </div>
+          </div>
+        )}
         <div className="ts-tblwrap">
           <table>
             <thead>
