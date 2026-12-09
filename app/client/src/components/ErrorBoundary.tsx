@@ -6,6 +6,24 @@ interface Props {
   fallback?: ReactNode;
 }
 
+/**
+ * "Failed to fetch dynamically imported module: <url>" means one page file could not be loaded. If the browser kept a bad copy of
+ * that file (for example an error page saved while a new version was going live), a plain reload keeps using it. Fetching the
+ * file again with the cache bypassed replaces the saved copy, so the reload that follows loads the right one.
+ */
+export function chunkUrlFromError(error: Error | null): string | null {
+  const m = /dynamically imported module:\s*(\S+)/i.exec(error?.message || '');
+  return m ? m[1] : null;
+}
+
+async function refreshChunk(url: string) {
+  try {
+    await fetch(url, { cache: 'reload', credentials: 'same-origin' });
+  } catch {
+    /* offline or blocked: the reload below will show the error again */
+  }
+}
+
 interface State {
   hasError: boolean;
   error: Error | null;
@@ -23,9 +41,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error in component tree:', error, errorInfo);
+    // A page file that failed to load is repaired once on its own (the time check stops a loop if it keeps failing).
+    const url = chunkUrlFromError(error);
+    const last = Number(sessionStorage.getItem('chunk-repair-at') || 0);
+    if (url && Date.now() - last > 30000) {
+      sessionStorage.setItem('chunk-repair-at', String(Date.now()));
+      void refreshChunk(url).then(() => window.location.reload());
+    }
   }
 
-  public handleReset = () => {
+  public handleReset = async () => {
+    const url = chunkUrlFromError(this.state.error);
+    if (url) await refreshChunk(url);
     this.setState({ hasError: false, error: null });
     window.location.reload();
   };
