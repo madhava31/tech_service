@@ -60,6 +60,11 @@ interface ManualLineItem {
   notes: string;
   /** Serial numbers, one per line (Mettler only). */
   serials: string;
+  /** A product that is not in the list yet: it is added to the catalogue when the receipt is saved. */
+  isNew?: boolean;
+  newPartNo?: string;
+  newDescription?: string;
+  newUnit?: string;
 }
 
 /** Serial numbers typed or pasted: one per line (commas and semicolons also separate them). */
@@ -262,6 +267,18 @@ export default function StockInward() {
       return;
     }
 
+    // A new product needs its part number and description; a line picking from the list needs a product.
+    for (let i = 0; i < manualItems.length; i++) {
+      const it = manualItems[i];
+      if (it.isNew) {
+        if (!it.newPartNo?.trim()) return setManualError(`Row ${i + 1}: enter the part number of the new product.`);
+        if (!it.newDescription?.trim()) return setManualError(`Row ${i + 1}: enter the description of the new product.`);
+        if (it.newPartNo.trim().length > 60) return setManualError(`Row ${i + 1}: the part number can be at most 60 characters.`);
+      } else if (!it.productId) {
+        return setManualError(`Row ${i + 1}: choose a product, or add it as a new product.`);
+      }
+    }
+
     // Validate quantities
     for (let i = 0; i < manualItems.length; i++) {
       const q = Number(manualItems[i].quantity);
@@ -285,7 +302,8 @@ export default function StockInward() {
           return;
         }
         for (const s of list) {
-          const k = `${manualItems[i].productId}|${s.toLowerCase()}`;
+          const it = manualItems[i];
+          const k = `${it.isNew ? `new:${(it.newPartNo || '').trim().toUpperCase()}` : it.productId}|${s.toLowerCase()}`;
           if (seen.has(k)) {
             setManualError(`Serial number ${s} is entered twice for the same product.`);
             return;
@@ -295,9 +313,36 @@ export default function StockInward() {
       }
     }
 
+    setManualSaving(true);
+    setManualError('');
+
+    // New products are added to the catalogue first (a part number that already exists is used as it is), so the lines
+    // below can refer to them. The receipt then saves the company on them like on every other product.
+    let lines = manualItems;
+    try {
+      const added: Product[] = [];
+      lines = [];
+      for (const it of manualItems) {
+        if (!it.isNew) { lines.push(it); continue; }
+        const partNo = (it.newPartNo || '').trim();
+        const known = [...products, ...added].find((p) => (p.part_no || '').trim().toUpperCase() === partNo.toUpperCase());
+        const prod = known || (await api.products.create({ part_no: partNo, description: (it.newDescription || '').trim(), unit: (it.newUnit || '').trim() || 'Nos', default_price: 0 }));
+        if (!known) added.push(prod);
+        lines.push({ ...it, isNew: false, productId: prod.id, partNo: prod.part_no });
+      }
+      if (added.length) {
+        setProducts((prev) => [...prev, ...added.filter((a) => !prev.some((p) => p.id === a.id))]);
+        setManualItems(lines);
+      }
+    } catch (err: any) {
+      setManualError(`Could not add the new product: ${err.message || 'please try again.'}`);
+      setManualSaving(false);
+      return;
+    }
+
     // Aggregate duplicate products before submission
     const aggregated = new Map<number, { productId: number; quantity: number; notes: string; serials: string[] }>();
-    for (const item of manualItems) {
+    for (const item of lines) {
       const qty = Number(item.quantity);
       if (aggregated.has(item.productId)) {
         const existing = aggregated.get(item.productId)!;
@@ -313,9 +358,6 @@ export default function StockInward() {
         });
       }
     }
-
-    setManualSaving(true);
-    setManualError('');
 
     try {
       const res = await api.inventory.receipts.create({
@@ -866,13 +908,57 @@ export default function StockInward() {
                         <React.Fragment key={idx}>
                         <tr>
                           <td className="py-2 px-3">
-                            <SearchableSelect
-                              size="sm"
-                              options={productOptions}
-                              value={item.productId ? String(item.productId) : ''}
-                              onChange={(v) => updateManualItem(idx, 'productId', v)}
-                              placeholder={companyProducts.length === 0 ? 'No products under this company yet' : 'Type a part number or name…'}
-                            />
+                            {item.isNew ? (
+                              <div className="flex flex-col gap-1.5">
+                                <div className="grid grid-cols-[1fr_2fr_70px] gap-1.5">
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    placeholder="Part number *"
+                                    aria-label={`Row ${idx + 1} new product part number`}
+                                    value={item.newPartNo || ''}
+                                    onChange={(e) => updateManualItem(idx, 'newPartNo', e.target.value)}
+                                    className="bg-surface2 border border-line2 rounded px-2 py-1.5 text-xs font-mono text-fg focus:outline-none focus:border-accent2"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="Description *"
+                                    aria-label={`Row ${idx + 1} new product description`}
+                                    value={item.newDescription || ''}
+                                    onChange={(e) => updateManualItem(idx, 'newDescription', e.target.value)}
+                                    className="bg-surface2 border border-line2 rounded px-2 py-1.5 text-xs text-fg focus:outline-none focus:border-accent2"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="Nos"
+                                    aria-label={`Row ${idx + 1} new product unit`}
+                                    value={item.newUnit || ''}
+                                    onChange={(e) => updateManualItem(idx, 'newUnit', e.target.value)}
+                                    className="bg-surface2 border border-line2 rounded px-2 py-1.5 text-xs text-fg focus:outline-none focus:border-accent2"
+                                  />
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] text-subtle">
+                                  <span className="px-1.5 py-0.5 rounded bg-tile text-fg">New product</span>
+                                  <span>Added to the catalogue{manualMake ? ` under ${manualMake}` : ''} when you save.</span>
+                                  <button type="button" className="text-accent2 hover:underline" onClick={() => updateManualItem(idx, 'isNew', false)}>
+                                    Pick from the list instead
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col gap-1">
+                                <SearchableSelect
+                                  size="sm"
+                                  options={productOptions}
+                                  value={item.productId ? String(item.productId) : ''}
+                                  onChange={(v) => updateManualItem(idx, 'productId', v)}
+                                  placeholder={companyProducts.length === 0 ? 'No products under this company yet' : 'Type a part number or name…'}
+                                />
+                                <button type="button" className="self-start text-[11px] text-accent2 hover:underline" onClick={() => updateManualItem(idx, 'isNew', true)}>
+                                  Not in the list? Add a new product
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="py-2 px-3 text-right">
                             <input
