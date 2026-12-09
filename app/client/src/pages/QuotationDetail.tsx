@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, DeliveryChallanListRow, PerformaInvoice, PurchaseOrder, Quotation, QuotationFollowUp, QuotationPoList, QuotationRevisionList, QuotationInvoiceList } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
-import { pdfFileName } from '../lib/savePdf';
+import { pdfFileName, showToast } from '../lib/savePdf';
 import { CopyIcon, DownloadIcon, FileTextIcon, MailIcon, PencilIcon, Trash2 } from 'lucide-react';
 import { SendEmailModal } from '../components/SendEmailModal';
 import { POReceivedModal } from '../components/POReceivedModal';
@@ -173,6 +173,33 @@ export default function QuotationDetail() {
     setError('');
     try {
       await api.quotations.setStatus(quotationId, status);
+      load();
+      loadFollowUps();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  /** Takes the quotation back to Sent: POs, invoices (their stock goes back) and performa invoices are removed. */
+  async function restoreToSent() {
+    if (busyAction) return;
+    const parts: string[] = [];
+    const poCount = (poList?.pos.length || 0) + pos.length;
+    if (poCount) parts.push(`${poCount} PO${poCount === 1 ? '' : 's'} received`);
+    const invCount = invList?.invoices.length || 0;
+    if (invCount) parts.push(`${invCount} invoice${invCount === 1 ? '' : 's'} (the stock they took out goes back to the warehouse)`);
+    if (pis.length) parts.push(`${pis.length} performa invoice${pis.length === 1 ? '' : 's'}`);
+    if (!window.confirm(`Restore ${quotation?.number || 'this quotation'} to Sent?
+
+This removes for good: ${parts.join(', ') || 'its POs, invoices and performa invoices'}.
+It cannot be undone.`)) return;
+    setBusyAction('restore');
+    setError('');
+    try {
+      const r = await api.quotations.restoreToSent(quotationId);
+      showToast(`Restored to Sent.${r.stock_units_back ? ` ${r.stock_units_back} unit${r.stock_units_back === 1 ? '' : 's'} went back into stock.` : ''}`);
       load();
       loadFollowUps();
     } catch (e: any) {
@@ -455,6 +482,11 @@ export default function QuotationDetail() {
                       {dispatch.inStockLines} of {dispatch.pendingLines} pending {dispatch.pendingLines === 1 ? 'item' : 'items'} in stock
                     </span>
                   )
+                )}
+                {st === 'accepted' && ((poList?.pos.length || 0) > 0 || pos.length > 0 || pis.length > 0 || (invList?.invoices.length || 0) > 0) && (
+                  <button type="button" disabled={busyAction !== null} onClick={restoreToSent} className="ts-btn ts-ghost ts-xs !text-bad" title="Remove the POs, invoices and performa invoices, put the stock back and make the quotation Sent again">
+                    {busyAction === 'restore' ? 'Restoring…' : '↶ Restore to Sent'}
+                  </button>
                 )}
                 {(st === 'draft' || st === 'sent' || st === 'negotiation') && !manual && (
                   <button type="button" disabled={busyAction !== null} onClick={() => setStatus('rejected')} className="ts-btn ts-dark ts-xs">

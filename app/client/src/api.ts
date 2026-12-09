@@ -1650,6 +1650,12 @@ export const api = {
       const qs = q.toString();
       return request<{ terms: QuotationTerm[] }>(`/quotations/terms-defaults${qs ? `?${qs}` : ''}`);
     },
+    /** Takes the quotation back to "sent": removes its POs, invoices (stock goes back) and performa invoices. */
+    restoreToSent: async (id: number) => {
+      const res = await request<{ ok: boolean; status: string; removed: { pos: number; invoices: number; pis: number; olderPos: number }; stock_units_back: number }>(`/quotations/${id}/restore-to-sent`, { method: 'POST' });
+      clearCache('quotations');
+      return res;
+    },
     poReceived: {
       list: (id: number) => request<QuotationPoList>(`/quotations/${id}/po-received`),
       create: async (id: number, data: { po_number: string; po_date?: string; notes?: string; items: { quotation_item_id: number; qty: number }[] }) => {
