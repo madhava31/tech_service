@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type QuotationItem, type SalesEngineer } from '../api';
+import { api, type PoSerialOptions, type QuotationItem, type SalesEngineer } from '../api';
+import { PoSerialPicker } from './PoSerialPicker';
 import { SalesTeamEditor, teamTotal, type TeamMember } from './SalesTeamEditor';
 import { showToast } from '../lib/savePdf';
 
@@ -60,6 +61,13 @@ export function POReceivedModal({
   const [mode, setMode] = useState<Mode>(hasEarlierPo ? 'last' : 'quoted');
   const [rows, setRows] = useState(() => freshRows(hasEarlierPo ? 'last' : 'quoted'));
   const pick = (m: Mode) => { setMode(m); setRows(freshRows(m)); };
+  // Serial numbers per line, for serial-numbered products (Mettler): shown only for lines the server lists.
+  const [serialOpts, setSerialOpts] = useState<PoSerialOptions | null>(null);
+  const [serials, setSerials] = useState<Record<number, string[]>>({});
+  useEffect(() => {
+    api.quotations.poReceived.serialOptions(quotationId).then(setSerialOpts).catch(() => setSerialOpts(null));
+  }, [quotationId]);
+  const optsOf = (id: number) => (serialOpts?.available ? serialOpts.items.find((x) => x.quotation_item_id === id) : undefined);
   // Sales people on this quotation and their share of the sales target.
   const [engineers, setEngineers] = useState<SalesEngineer[]>([]);
   const [team, setTeam] = useState<TeamMember[]>(() =>
@@ -92,6 +100,8 @@ export function POReceivedModal({
     if (chosen.length === 0) return setError('Tick at least one item that the customer ordered.');
     const bad = chosen.find((r) => !(Number(r.qty) > 0));
     if (bad) return setError('Every ticked item needs a quantity above 0.');
+    const tooMany = chosen.find((r) => optsOf(r.id) && (serials[r.id] || []).length > Math.floor(Number(r.qty)));
+    if (tooMany) return setError('A line has more serial numbers than its ordered quantity.');
     // Several sales people: the shares must be complete and add up to 100 before anything is saved.
     const others = team.filter((m) => m.id !== '');
     if (teamOn && team.length > 0) {
@@ -107,7 +117,7 @@ export function POReceivedModal({
         po_number: poNumber.trim(),
         po_date: poDate || undefined,
         notes: notes.trim() || undefined,
-        items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty) })),
+        items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty), ...(optsOf(r.id) ? { serials: serials[r.id] || [] } : {}) })),
       });
       if (teamOn) {
         const other = team.filter((m) => m.id !== '');
@@ -223,6 +233,11 @@ export function POReceivedModal({
                   </div>
                   <div className="text-right text-[13px] text-subtle">{it.qty}</div>
                   <input type="number" min="0" step="any" className="ts-fi ts-r" disabled={!r.checked} value={r.qty} onChange={(e) => setRow(r.id, { qty: e.target.value })} onFocus={(e) => e.target.select()} aria-label={`Ordered quantity of ${it.part_no || it.description}`} />
+                  {r.checked && optsOf(r.id) && (
+                    <div style={{ gridColumn: '2 / -1' }}>
+                      <PoSerialPicker qty={Number(r.qty)} inStock={optsOf(r.id)!.in_stock} value={serials[r.id] || []} onChange={(v) => setSerials((p) => ({ ...p, [r.id]: v }))} />
+                    </div>
+                  )}
                 </div>
               );
             })}

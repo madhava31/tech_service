@@ -21,7 +21,7 @@ describe('updatePo', () => {
       const q = sql.replace(/\s+/g, ' ').trim();
       const run = (p) => {
         if (/^SELECT id FROM quotation_po WHERE id = \? AND quotation_id = \?/.test(q)) return state.pos.filter((x) => x.id === p[0] && x.quotation_id === p[1]);
-        if (/^SELECT id, part_no, description FROM quotation_item/.test(q)) return state.lines;
+        if (/^SELECT id, product_id, part_no, description FROM quotation_item/.test(q)) return state.lines;
         if (/FROM quotation_invoice_item/.test(q)) return state.invoiced;
         if (/FROM quotation_po_item pi JOIN quotation_po p/.test(q)) return [];
         if (/^UPDATE quotation_po SET/.test(q)) { Object.assign(state.pos[0], { po_number: p[0], po_date: p[1], notes: p[2] }); return []; }

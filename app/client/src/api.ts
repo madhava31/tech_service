@@ -400,6 +400,8 @@ export interface QuotationPoItem {
   quoted_qty: number;
   part_no: string | null;
   description: string;
+  /** Serial numbers held for this PO (serial-numbered products). */
+  serials?: { serial_number: string; in_stock: boolean }[];
 }
 export interface QuotationPo {
   id: number;
@@ -410,6 +412,11 @@ export interface QuotationPo {
   created_by_username: string | null;
   ordered_items: number;
   items: QuotationPoItem[];
+}
+/** Serial numbers a PO holds for one line, and which units are in stock for the picker. */
+export interface PoSerialOptions {
+  available: boolean;
+  items: { quotation_item_id: number; in_stock: { serial_number: string; held_by: string | null }[]; mine: string[] }[];
 }
 export interface QuotationPoList {
   quoted_items: number;
@@ -1648,8 +1655,8 @@ export const api = {
     invoices: {
       list: (id: number) => request<QuotationInvoiceList>(`/quotations/${id}/invoices`),
       /** Stock on hand and available of each line, in the warehouse (the default one when none is given). */
-      stock: (id: number, warehouseId?: number) =>
-        request<{ warehouse: { id: number; name: string } | null; items: { quotation_item_id: number; tracked: boolean; on_hand: number; available: number; /** Units a delivery challan already sent, not invoiced yet. */ already_sent?: number; serials?: { id: number; serial_number: string }[] }[] }>(`/quotations/${id}/invoice-stock${warehouseId ? `?warehouseId=${warehouseId}` : ''}`),
+      stock: (id: number, warehouseId?: number, poId?: number) =>
+        request<{ warehouse: { id: number; name: string } | null; items: { quotation_item_id: number; tracked: boolean; on_hand: number; available: number; /** Units a delivery challan already sent, not invoiced yet. */ already_sent?: number; serials?: { id: number; serial_number: string; held_by?: string | null }[]; po_serial_ids?: number[]; po_serials_missing?: string[] }[] }>(`/quotations/${id}/invoice-stock?${[warehouseId ? `warehouseId=${warehouseId}` : '', poId ? `poId=${poId}` : ''].filter(Boolean).join('&')}`),
       create: async (id: number, data: { invoice_number: string; invoice_date?: string; payment_due_date?: string; notes?: string; warehouse_id?: number; /** The customer PO this invoice is against. */ quotation_po_id?: number; items: { quotation_item_id: number; qty: number }[]; /** Serial numbers picked per quotation item id, for products kept by serial number. */ serials?: Record<number, number[]> }) => {
         const res = await request<{ id: number; invoice_number: string; quotation_po_id?: number | null; po_number?: string | null; payment_due_date: string; invoiced_items: number; stock?: { warehouse: string | null; deducted: number; untracked: number } }>(`/quotations/${id}/invoices`, { method: 'POST', body: JSON.stringify(data) });
         clearCache('quotations');
@@ -1678,7 +1685,8 @@ export const api = {
     },
     poReceived: {
       list: (id: number) => request<QuotationPoList>(`/quotations/${id}/po-received`),
-      create: async (id: number, data: { po_number: string; po_date?: string; notes?: string; items: { quotation_item_id: number; qty: number }[] }) => {
+      serialOptions: (id: number, poId?: number) => request<PoSerialOptions>(`/quotations/${id}/po-serial-options${poId ? `?po_id=${poId}` : ''}`),
+      create: async (id: number, data: { po_number: string; po_date?: string; notes?: string; items: { quotation_item_id: number; qty: number; serials?: string[] }[] }) => {
         const res = await request<{ id: number; po_number: string; ordered_items: number }>(`/quotations/${id}/po-received`, { method: 'POST', body: JSON.stringify(data) });
         clearCache('quotations');
         return res;
@@ -1689,7 +1697,7 @@ export const api = {
         return res;
       },
       /** Changes a PO received: number, date, notes, items and quantities. */
-      update: async (id: number, poId: number, data: { po_number: string; po_date?: string; notes?: string; items: { quotation_item_id: number; qty: number }[] }) => {
+      update: async (id: number, poId: number, data: { po_number: string; po_date?: string; notes?: string; items: { quotation_item_id: number; qty: number; serials?: string[] }[] }) => {
         const res = await request<{ id: number; po_number: string; ordered_items: number }>(`/quotations/${id}/po-received/${poId}`, { method: 'PUT', body: JSON.stringify(data) });
         clearCache('quotations');
         return res;

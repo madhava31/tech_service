@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type QuotationItem } from '../api';
+import { api, type PoSerialOptions, type QuotationItem } from '../api';
+import { PoSerialPicker } from './PoSerialPicker';
 import { showToast } from '../lib/savePdf';
 
 /**
@@ -14,6 +15,9 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
   const [poDate, setPoDate] = useState('');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<{ id: number; checked: boolean; qty: string }[]>([]);
+  const [serialOpts, setSerialOpts] = useState<PoSerialOptions | null>(null);
+  const [serials, setSerials] = useState<Record<number, string[]>>({});
+  const optsOf = (id: number) => (serialOpts?.available ? serialOpts.items.find((x) => x.quotation_item_id === id) : undefined);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -31,6 +35,8 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
         setPoNumber(po.po_number);
         setPoDate(String(po.po_date || '').slice(0, 10));
         setNotes(po.notes || '');
+        setSerials(Object.fromEntries(po.items.map((x) => [x.quotation_item_id, (x.serials || []).map((s) => s.serial_number)])));
+        api.quotations.poReceived.serialOptions(quotationId, poId).then(setSerialOpts).catch(() => setSerialOpts(null));
         setRows(lines.map((it) => {
           const ordered = po.items.find((x) => x.quotation_item_id === it.id);
           return { id: it.id as number, checked: !!ordered, qty: String(ordered ? ordered.qty : Number(it.qty)) };
@@ -64,7 +70,7 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
         po_number: poNumber.trim(),
         po_date: poDate || undefined,
         notes: notes.trim() || undefined,
-        items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty) })),
+        items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty), ...(optsOf(r.id) ? { serials: serials[r.id] || [] } : {}) })),
       });
       showToast(`PO ${poNumber.trim()} saved.`);
       onSaved();
@@ -108,7 +114,8 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
                   const r = rows.find((x) => x.id === it.id);
                   if (!r) return null;
                   return (
-                    <label key={it.id} className={`flex items-center gap-3 rounded-lg border border-line2 px-3 py-2 ${r.checked ? 'bg-surface' : ''}`}>
+                    <div key={it.id} className={`rounded-lg border border-line2 px-3 py-2 ${r.checked ? 'bg-surface' : ''}`}>
+                    <label className="flex items-center gap-3">
                       <input type="checkbox" checked={r.checked} onChange={(e) => setRow(r.id, { checked: e.target.checked })} />
                       <span className="flex-1 min-w-0 text-[13px]">
                         <b className="text-fg">{it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
@@ -118,6 +125,10 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
                         <input type="number" min="0" step="any" className="ts-fi !py-1.5" aria-label={`Quantity of ${it.part_no || it.description}`} value={r.qty} disabled={!r.checked} onChange={(e) => setRow(r.id, { qty: e.target.value })} />
                       </span>
                     </label>
+                    {r.checked && optsOf(r.id) && (
+                      <PoSerialPicker qty={Number(r.qty)} inStock={optsOf(r.id)!.in_stock} value={serials[r.id] || []} onChange={(v) => setSerials((p) => ({ ...p, [r.id]: v }))} />
+                    )}
+                    </div>
                   );
                 })}
               </div>

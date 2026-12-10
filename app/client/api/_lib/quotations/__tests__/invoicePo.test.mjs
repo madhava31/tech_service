@@ -45,7 +45,7 @@ function fakePrepare(sql) {
     if (/^SELECT \* FROM quotation WHERE id = \?/.test(q)) return [{ id: 1, status: 'accepted', payment_due_days: 30 }];
     if (/^SELECT id FROM quotation WHERE id = \?/.test(q)) return [{ id: 1 }];
     if (/^SELECT id, qty FROM quotation_item WHERE quotation_id/.test(q)) return S.lines.map((l) => ({ id: l.id, qty: l.qty }));
-    if (/^SELECT id, part_no, description FROM quotation_item WHERE quotation_id/.test(q)) return S.lines.map((l) => ({ id: l.id, part_no: l.part_no, description: 'line' }));
+    if (/^SELECT id, product_id, part_no, description FROM quotation_item WHERE quotation_id/.test(q)) return S.lines.map((l) => ({ id: l.id, part_no: l.part_no, description: 'line' }));
     if (/^SELECT pi\.quotation_item_id, pi\.qty FROM quotation_po_item pi JOIN quotation_po p/.test(q)) return S.poItems.map((x) => ({ quotation_item_id: x.item, qty: x.qty }));
     if (/^SELECT ii\.quotation_item_id, ii\.qty FROM quotation_invoice_item ii JOIN quotation_invoice i ON i\.id = ii\.quotation_invoice_id WHERE i\.quotation_id/.test(q)) return S.invoiceItems.map((i) => ({ quotation_item_id: i.item, qty: i.qty }));
     if (/^SELECT ii\.quotation_item_id, ii\.qty FROM quotation_invoice_item ii JOIN quotation_invoice i ON i\.id = ii\.quotation_invoice_id WHERE i\.quotation_po_id/.test(q)) return invoicedOn(params[0]).map((i) => ({ quotation_item_id: i.item, qty: i.qty }));

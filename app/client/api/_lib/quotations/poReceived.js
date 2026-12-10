@@ -4,6 +4,8 @@
 import db from '../db/index.js';
 import { createSchemaGuard, missingColumns } from '../db/schemaGuard.js';
 import { sendRouteError } from '../http/errors.js';
+import { SerialError } from '../inventory/serials.js';
+import { poSerialsReady, saveHolds, holdsOfPos } from './poSerials.js';
 
 export const PO_COLUMNS = {
   quotation_po: ['id', 'quotation_id', 'po_number', 'po_date', 'notes', 'created_by_user_id', 'created_at'],
@@ -33,7 +35,8 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
  * Validates a "PO received" request. `validItemIds` are the ids of the quotation's own lines.
- * Returns { po_number, po_date, notes, items: [{ quotation_item_id, qty }] } or throws PoRequestError.
+ * Returns { po_number, po_date, notes, items: [{ quotation_item_id, qty, serials }] } or throws PoRequestError.
+ * `serials` (optional, serial-numbered products) is passed through; it is checked against the product when saved (poSerials.js).
  */
 export function parsePoRequest(body, validItemIds, today = new Date().toISOString().slice(0, 10)) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new PoRequestError('Invalid request');
@@ -72,7 +75,8 @@ export function parsePoRequest(body, validItemIds, today = new Date().toISOStrin
     seen.add(id);
     if (!Number.isFinite(qty) || qty <= 0) throw new PoRequestError('Every ordered item needs a quantity above 0');
     if (qty > 1e7) throw new PoRequestError('A quantity is too large');
-    return { quotation_item_id: id, qty };
+    const serials = Array.isArray(it?.serials) || typeof it?.serials === 'string' ? it.serials : undefined;
+    return { quotation_item_id: id, qty, ...(serials !== undefined ? { serials } : {}) };
   });
   return { po_number: poNumber, po_date: poDate, notes, items };
 }
@@ -102,11 +106,13 @@ export async function listPos(req, res) {
       )
       .all(id);
     const quotedCount = Number((await db.prepare(`SELECT COUNT(*) AS n FROM quotation_item WHERE quotation_id = ?`).get(id)).n);
+    const holds = await holdsOfPos(pos.map((p) => Number(p.id)));
     res.json({
       quoted_items: quotedCount,
       pos: pos.map((p) => {
         const mine = items.filter((i) => i.quotation_po_id === p.id);
-        return { ...p, ordered_items: mine.length, items: mine };
+        const held = holds.get(p.id);
+        return { ...p, ordered_items: mine.length, items: mine.map((i) => ({ ...i, serials: held?.get(Number(i.quotation_item_id)) || [] })) };
       }),
     });
   } catch (err) {
@@ -121,13 +127,19 @@ export async function createPo(req, res) {
     const id = Number(req.params.id);
     const quotation = await db.prepare(`SELECT id, status FROM quotation WHERE id = ?`).get(id);
     if (!quotation) return res.status(404).json({ error: 'Quotation not found' });
-    const lines = await db.prepare(`SELECT id FROM quotation_item WHERE quotation_id = ?`).all(id);
+    const lines = await db.prepare(`SELECT id, product_id, part_no FROM quotation_item WHERE quotation_id = ?`).all(id);
     let parsed;
     try {
       parsed = parsePoRequest(req.body, new Set(lines.map((l) => Number(l.id))));
     } catch (err) {
       if (err instanceof PoRequestError) return res.status(err.status).json({ error: err.message });
       throw err;
+    }
+    const withSerials = parsed.items.some((it) => it.serials !== undefined);
+    if (withSerials && !(await poSerialsReady())) {
+      if (parsed.items.some((it) => (Array.isArray(it.serials) ? it.serials.length : String(it.serials || '').trim()))) {
+        return res.status(503).json({ error: 'Serial numbers on a PO need a database update (migration 031) that has not been applied yet. Please contact your administrator.', code: 'MIGRATION_REQUIRED' });
+      }
     }
 
     let poId;
@@ -139,6 +151,7 @@ export async function createPo(req, res) {
         const newId = info.lastInsertRowid;
         const insertItem = db.prepare(`INSERT INTO quotation_po_item (quotation_po_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(newId, it.quotation_item_id, it.qty);
+        if (withSerials && (await poSerialsReady())) await saveHolds(newId, parsed.items, lines);
         // A PO means the quotation was accepted. Same rule as the older PO route: open follow-ups are cancelled.
         if (['draft', 'sent', 'negotiation', 'rejected'].includes(quotation.status)) {
           await db.prepare(`UPDATE quotation SET status = 'accepted' WHERE id = ?`).run(id);
@@ -147,7 +160,8 @@ export async function createPo(req, res) {
         return newId;
       });
     } catch (err) {
-      if (err?.code === '23505') return res.status(409).json({ error: `PO number ${parsed.po_number} is already recorded for this quotation` });
+      if (err instanceof SerialError) return res.status(err.status).json({ error: err.message });
+      if (err?.code === '23505') return res.status(409).json({ error: err.constraint === 'uq_po_serial_product_serial' ? 'A serial number is already held for another PO.' : `PO number ${parsed.po_number} is already recorded for this quotation` });
       throw err;
     }
     res.status(201).json({ id: poId, po_number: parsed.po_number, ordered_items: parsed.items.length });
@@ -167,7 +181,7 @@ export async function updatePo(req, res) {
     const poId = Number(req.params.poId);
     const po = await db.prepare(`SELECT id FROM quotation_po WHERE id = ? AND quotation_id = ?`).get(poId, id);
     if (!po) return res.status(404).json({ error: 'PO not found' });
-    const lines = await db.prepare(`SELECT id, part_no, description FROM quotation_item WHERE quotation_id = ?`).all(id);
+    const lines = await db.prepare(`SELECT id, product_id, part_no, description FROM quotation_item WHERE quotation_id = ?`).all(id);
     let parsed;
     try {
       parsed = parsePoRequest(req.body, new Set(lines.map((l) => Number(l.id))));
@@ -222,9 +236,12 @@ export async function updatePo(req, res) {
         await db.prepare(`DELETE FROM quotation_po_item WHERE quotation_po_id = ?`).run(poId);
         const insertItem = db.prepare(`INSERT INTO quotation_po_item (quotation_po_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(poId, it.quotation_item_id, it.qty);
+        // The serial numbers held for this PO follow the edit (only when the editor sent them).
+        if (parsed.items.some((it) => it.serials !== undefined) && (await poSerialsReady())) await saveHolds(poId, parsed.items, lines);
       });
     } catch (err) {
-      if (err?.code === '23505') return res.status(409).json({ error: `PO number ${parsed.po_number} is already recorded for this quotation` });
+      if (err instanceof SerialError) return res.status(err.status).json({ error: err.message });
+      if (err?.code === '23505') return res.status(409).json({ error: err.constraint === 'uq_po_serial_product_serial' ? 'A serial number is already held for another PO.' : `PO number ${parsed.po_number} is already recorded for this quotation` });
       throw err;
     }
     res.json({ id: poId, po_number: parsed.po_number, ordered_items: parsed.items.length });

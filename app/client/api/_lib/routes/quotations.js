@@ -12,6 +12,7 @@ import { readLumpSum, splitLumpSum, savePricingMode } from '../quotations/lumpSu
 import { readInstrument, saveInstrument } from '../quotations/instrument.js';
 import { readSerialNo, saveSerialNo } from '../quotations/serialNo.js';
 import { requirePoReceived, listPos, createPo, deletePo, updatePo } from '../quotations/poReceived.js';
+import { poSerialOptions } from '../quotations/poSerials.js';
 import { restoreToSent } from '../quotations/restoreToSent.js';
 import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceStock, invoicesReady, restoreInvoiceStock } from '../quotations/invoices.js';
 import { resolveUserId } from '../db/inventorySchema.js';
@@ -1478,6 +1479,7 @@ router.put('/:id/sales-team', requireSalesTeam, async (req, res) => {
 });
 
 router.get('/:id/po-received', requirePoReceived, listPos);
+router.get('/:id/po-serial-options', requirePoReceived, poSerialOptions);
 // Takes the quotation back to Sent: removes its POs, invoices (stock goes back) and performa invoices.
 router.post('/:id/restore-to-sent', restoreToSent);
 router.post('/:id/po-received', requirePoReceived, createPo);

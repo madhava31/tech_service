@@ -20,7 +20,7 @@ const addDays = (iso: string, days: number) => {
  * shows on the Waiting orders page until the stock comes in. After saving, the dialog shows what left the warehouse,
  * what is still pending and the stock that is left.
  */
-type StockRow = { tracked: boolean; on_hand: number; available: number; already_sent?: number; serials?: { id: number; serial_number: string }[] };
+type StockRow = { tracked: boolean; on_hand: number; available: number; already_sent?: number; serials?: { id: number; serial_number: string; held_by?: string | null }[]; po_serial_ids?: number[]; po_serials_missing?: string[] };
 type Row = { id: number; checked: boolean; qty: string };
 const q3 = (n: number) => Math.round(n * 1000) / 1000;
 export function InvoiceModal({
@@ -121,10 +121,10 @@ export function InvoiceModal({
   useEffect(() => {
     let live = true;
     api.quotations.invoices
-      .stock(quotationId, warehouseId === '' ? undefined : warehouseId)
+      .stock(quotationId, warehouseId === '' ? undefined : warehouseId, poId === '' ? undefined : poId)
       .then((r) => {
         if (!live) return;
-        const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, already_sent: x.already_sent, serials: x.serials }]));
+        const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, already_sent: x.already_sent, serials: x.serials, po_serial_ids: x.po_serial_ids, po_serials_missing: x.po_serials_missing }]));
         setStock(st);
         setRows(defaultRows(st));
         if (warehouseId === '' && r.warehouse) setWarehouseId(r.warehouse.id);
@@ -132,7 +132,7 @@ export function InvoiceModal({
       .catch(() => { if (live) setStock(null); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quotationId, warehouseId]);
+  }, [quotationId, warehouseId, poId]);
   // Another PO: its own items and what it has left.
   const changePo = (v: number | '') => {
     setPoId(v);
@@ -167,8 +167,11 @@ export function InvoiceModal({
         const list = stock[r.id]?.serials;
         const need = r.checked ? serialsNeeded(r.id, r.qty) : 0;
         if (!list || need === 0) { if ((prev[r.id] || []).length) changed = true; continue; }
-        const valid = (prev[r.id] || []).filter((x) => list.some((s) => s.id === x) && !taken.has(x)).slice(0, need);
-        for (const s of list) { if (valid.length >= need) break; if (!valid.includes(s.id) && !taken.has(s.id)) valid.push(s.id); }
+        const free = (id: number) => !list.find((s) => s.id === id)?.held_by;
+        const valid = (prev[r.id] || []).filter((x) => list.some((s) => s.id === x) && !taken.has(x) && free(x)).slice(0, need);
+        // The serial numbers the PO holds come first, then the oldest free ones.
+        for (const id of stock[r.id]?.po_serial_ids || []) { if (valid.length >= need) break; if (!valid.includes(id) && !taken.has(id)) valid.push(id); }
+        for (const s of list) { if (valid.length >= need) break; if (!valid.includes(s.id) && !taken.has(s.id) && !s.held_by) valid.push(s.id); }
         valid.forEach((x) => taken.add(x));
         next[r.id] = valid;
         if (valid.length !== (prev[r.id] || []).length || valid.some((x, i) => x !== (prev[r.id] || [])[i])) changed = true;
@@ -403,13 +406,14 @@ export function InvoiceModal({
                       )}
                       {r.checked && serialsNeeded(r.id, r.qty) > 0 && (
                         <span className="mt-1.5 block" onClick={(e) => e.preventDefault()}>
-                          <small className="block text-[11.5px] text-subtle mb-1">Serial numbers to send ({(picks[r.id] || []).length} of {serialsNeeded(r.id, r.qty)} picked). The oldest are picked first; tap to change.</small>
+                          <small className="block text-[11.5px] text-subtle mb-1">Serial numbers to send ({(picks[r.id] || []).length} of {serialsNeeded(r.id, r.qty)} picked). The ones entered on the PO come first, then the oldest; tap to change.</small>
+                          {!!stock?.[r.id]?.po_serials_missing?.length && <small className="block text-[11.5px] text-bad mb-1">On the PO but not in stock: {stock?.[r.id]?.po_serials_missing?.join(', ')}. Receive them into stock first, or pick another.</small>}
                           <span className="flex flex-wrap gap-1.5">
                             {stock?.[r.id]?.serials?.map((s) => {
                               const on = (picks[r.id] || []).includes(s.id);
                               return (
-                                <button key={s.id} type="button" onClick={() => togglePick(r.id, s.id)} className={`px-2 py-0.5 rounded border text-[11.5px] font-mono ${on ? 'bg-ink text-onink border-ink' : 'bg-surface border-line2 text-subtle'}`}>
-                                  {s.serial_number}
+                                <button key={s.id} type="button" disabled={!!s.held_by && !on} title={s.held_by ? `Held for PO ${s.held_by}` : undefined} onClick={() => togglePick(r.id, s.id)} className={`px-2 py-0.5 rounded border text-[11.5px] font-mono ${on ? 'bg-ink text-onink border-ink' : 'bg-surface border-line2 text-subtle'} ${s.held_by && !on ? 'opacity-40' : ''}`}>
+                                  {s.serial_number}{s.held_by ? ` · PO ${s.held_by}` : ''}
                                 </button>
                               );
                             })}

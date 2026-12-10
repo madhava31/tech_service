@@ -13,6 +13,7 @@ import { dcStockReady, applyOrderStock, previewInvoiceStock, shareOverLines, sen
 import { todayIST } from '../inventory/movementReport.js';
 import { SerialError, serialsReady, trackedProducts, planInvoiceSerials, assignInvoiceSerials, releaseInvoiceSerials, serialsInStock } from '../inventory/serials.js';
 import { addInvoiceReport, removeInvoiceReport } from '../sales/invoiceReports.js';
+import { poSerialsReady, assertNotHeldElsewhere, releaseHoldsOfSerials } from './poSerials.js';
 
 export const INVOICE_COLUMNS = {
   quotation_invoice: ['id', 'quotation_id', 'invoice_number', 'invoice_date', 'payment_due_date', 'notes', 'created_by_user_id', 'created_at'],
@@ -357,6 +358,8 @@ export async function createInvoice(req, res) {
             req.body?.serials,
             tracked
           );
+          // A serial held for another PO cannot go on this invoice.
+          await assertNotHeldElsewhere(serialPlan.flatMap((p) => p.ids), po ? Number(po.id) : null);
         } catch (err) {
           if (err instanceof SerialError) return res.status(err.status).json({ error: err.message });
           throw err;
@@ -402,7 +405,10 @@ export async function createInvoice(req, res) {
             occurredOn: parsed.invoice_date <= todayIST() ? parsed.invoice_date : undefined,
           });
         }
-        if (serialPlan.length) await assignInvoiceSerials(serialPlan, { invoiceId: newId, outwardDate: parsed.invoice_date });
+        if (serialPlan.length) {
+          await assignInvoiceSerials(serialPlan, { invoiceId: newId, outwardDate: parsed.invoice_date });
+          await releaseHoldsOfSerials(serialPlan.flatMap((p) => p.ids)); // the PO holds end: the units are sent
+        }
         return newId;
       });
     } catch (err) {
@@ -520,6 +526,28 @@ export async function invoiceStock(req, res) {
     const productRows = (await serialsReady()) ? await db.prepare(`SELECT id, product_id FROM quotation_item WHERE quotation_id = ? AND product_id IS NOT NULL`).all(Number(req.params.id)) : [];
     const serials = await serialsInStock([...new Set(productRows.map((r) => Number(r.product_id)))], warehouse?.id ?? null);
     const productOfLine = new Map(productRows.map((r) => [Number(r.id), Number(r.product_id)]));
+    // Serial numbers held for POs (migration 031): a serial held for another PO is marked, and the PO this invoice is against
+    // brings its own held serials (to be pre-picked). A held serial that is in stock elsewhere is added to the list.
+    const poId = isId(req.query.poId) ? Number(req.query.poId) : null;
+    const heldBy = new Map(); // `${product}|${serial}` -> po number (held by a PO other than poId)
+    const poHeld = new Map(); // quotation_item_id -> [serial numbers held by poId]
+    if (Object.keys(serials).length || productRows.length) {
+      if (await poSerialsReady()) {
+        const pids = [...new Set(productRows.map((r) => Number(r.product_id)))];
+        if (pids.length) {
+          const holds = await db
+            .prepare(`SELECT h.product_id, h.quotation_item_id, h.serial_number, h.quotation_po_id, po.po_number FROM quotation_po_serial h JOIN quotation_po po ON po.id = h.quotation_po_id WHERE h.product_id = ANY(?::int[])`)
+            .all(`{${pids.join(',')}}`);
+          for (const h of holds) {
+            if (poId && Number(h.quotation_po_id) === poId) {
+              const l = poHeld.get(Number(h.quotation_item_id)) || [];
+              l.push(h.serial_number);
+              poHeld.set(Number(h.quotation_item_id), l);
+            } else heldBy.set(`${h.product_id}|${String(h.serial_number).trim().toLowerCase()}`, h.po_number);
+          }
+        }
+      }
+    }
     // Migration 024: units a challan or sale report already sent for this quotation need no stock again.
     const sentLeft = new Map();
     if (await dcStockReady()) {
@@ -534,9 +562,16 @@ export async function invoiceStock(req, res) {
       warehouse,
       items: rows.map((r) => {
         const pid = productOfLine.get(Number(r.quotation_item_id));
-        const list = pid ? serials[pid] : undefined;
+        const list = pid && serials[pid] ? serials[pid].map((s) => ({ ...s, held_by: heldBy.get(`${pid}|${String(s.serial_number).trim().toLowerCase()}`) || null })) : undefined;
         const sent = sentLeft.get(Number(r.quotation_item_id));
-        return { quotation_item_id: Number(r.quotation_item_id), tracked: !!r.tracked, on_hand: Number(r.on_hand), available: Number(r.available), ...(sent ? { already_sent: sent } : {}), ...(list ? { serials: list } : {}) };
+        const mine = poHeld.get(Number(r.quotation_item_id)) || [];
+        const mineIds = list ? list.filter((s) => mine.some((m) => String(m).trim().toLowerCase() === String(s.serial_number).trim().toLowerCase())).map((s) => s.id) : [];
+        const missing = mine.filter((m) => !list || !list.some((s) => String(s.serial_number).trim().toLowerCase() === String(m).trim().toLowerCase()));
+        return {
+          quotation_item_id: Number(r.quotation_item_id), tracked: !!r.tracked, on_hand: Number(r.on_hand), available: Number(r.available),
+          ...(sent ? { already_sent: sent } : {}), ...(list ? { serials: list } : {}),
+          ...(mine.length ? { po_serial_ids: mineIds, po_serials_missing: missing } : {}),
+        };
       }),
     });
   } catch (err) {
