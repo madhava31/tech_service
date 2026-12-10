@@ -90,7 +90,7 @@ export default function SaleReportNew() {
   const [showCompanySuggestions, setShowCompanySuggestions] = useState(false);
 
   // Internal Document Fields
-  const [selectedDocType, setSelectedDocType] = useState<'quotation' | 'po' | 'pi'>('quotation');
+  const [selectedDocType, setSelectedDocType] = useState<'quotation' | 'po' | 'po_received' | 'pi'>('quotation');
   const [availableDocs, setAvailableDocs] = useState<any[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<number | ''>('');
   // Delivery challans of this order (migration 024): when one exists the goods already left, and stock is not taken again.
@@ -214,6 +214,11 @@ export default function SaleReportNew() {
       }).catch(console.error);
     } else if (selectedDocType === 'po') {
       api.purchaseOrders.list().then((docs) => {
+        const filtered = companyId ? docs.filter((d: any) => d.company_id === companyId) : docs;
+        setAvailableDocs(filtered);
+      }).catch(console.error);
+    } else if (selectedDocType === 'po_received') {
+      api.purchaseOrders.received().then((docs) => {
         const filtered = companyId ? docs.filter((d: any) => d.company_id === companyId) : docs;
         setAvailableDocs(filtered);
       }).catch(console.error);
@@ -464,7 +469,7 @@ export default function SaleReportNew() {
         warehouseId: Number(selectedWarehouseId),
         sourceType: sourceMode,
         sourceReference: sourceReference.trim() || undefined,
-        quotationId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'quotation' ? Number(selectedDocId) : undefined,
+        quotationId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'quotation' ? Number(selectedDocId) : sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'po_received' ? docQuotationId || undefined : undefined,
         poId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'po' ? Number(selectedDocId) : undefined,
         piId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'pi' ? Number(selectedDocId) : undefined,
         notes: notes.trim() || undefined,
@@ -749,6 +754,7 @@ export default function SaleReportNew() {
                 className="ts-fi"
               >
                 <option value="quotation">Quotation (QTN)</option>
+                <option value="po_received">PO received (customer PO)</option>
                 <option value="po">Purchase Order (PO)</option>
                 <option value="pi">Performa Invoice (PI)</option>
               </select>

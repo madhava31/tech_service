@@ -240,6 +240,7 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
     let sourceSalesEngineerId = null;
     let sourceSalesEngineerName = null;
     let sourceSalesEngineerCode = null;
+    let receivedPoQty = null; // quotation_item_id -> quantity the customer PO ordered
 
     const normalizedType = String(type).toLowerCase();
 
@@ -305,6 +306,28 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
       sourceSalesEngineerId = pi.sales_engineer_id || null;
       sourceSalesEngineerName = pi.sales_engineer_name || null;
       sourceSalesEngineerCode = pi.sales_engineer_code || null;
+    } else if (normalizedType === 'po_received') {
+      // A customer PO recorded on a quotation with "PO received": the report covers what that PO ordered.
+      const rp = await db
+        .prepare(`
+          SELECT p.id, p.po_number, p.po_date, p.quotation_id, q.company_id, q.sales_engineer_id, c.name AS company_name, c.phone AS company_phone,
+                 e.name AS sales_engineer_name, e.employee_code AS sales_engineer_code
+          FROM quotation_po p
+          JOIN quotation q ON q.id = p.quotation_id
+          JOIN company c ON c.id = q.company_id
+          LEFT JOIN sales_engineer e ON e.id = q.sales_engineer_id
+          WHERE p.id = ?
+        `)
+        .get(docId);
+      if (!rp) return res.status(404).json({ error: 'PO not found' });
+      quotationId = rp.quotation_id;
+      company = { id: rp.company_id, name: rp.company_name, phone: rp.company_phone || '' };
+      documentNumber = rp.po_number;
+      documentDate = rp.po_date;
+      sourceSalesEngineerId = rp.sales_engineer_id || null;
+      sourceSalesEngineerName = rp.sales_engineer_name || null;
+      sourceSalesEngineerCode = rp.sales_engineer_code || null;
+      receivedPoQty = new Map((await db.prepare(`SELECT quotation_item_id, qty FROM quotation_po_item WHERE quotation_po_id = ?`).all(docId)).map((r) => [Number(r.quotation_item_id), Number(r.qty)]));
     } else {
       return res.status(400).json({ error: `Unsupported source document type: ${type}` });
     }
@@ -333,8 +356,8 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
 
     const soldMap = new Map((previouslySoldRows || []).map((r) => [r.product_id, Number(r.sold_qty)]));
 
-    const items = quoteItems.map((qi) => {
-      const originalQty = Number(qi.qty || 0);
+    const items = quoteItems.filter((qi) => !receivedPoQty || receivedPoQty.has(Number(qi.id))).map((qi) => {
+      const originalQty = receivedPoQty ? receivedPoQty.get(Number(qi.id)) : Number(qi.qty || 0);
       const soldQty = soldMap.get(qi.product_id) || 0;
       const remainingQty = Math.max(0, originalQty - soldQty);
       const price = Number(qi.final_unit_price || qi.actual_unit_price || qi.price || 0);

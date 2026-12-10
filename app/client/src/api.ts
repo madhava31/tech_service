@@ -2410,7 +2410,7 @@ export const api = {
       if (params.reportId) q.set('reportId', String(params.reportId));
       return request<{ available: boolean; challans: OrderChallan[]; already_out?: Record<string, number> }>(`/sale-reports/dc-status?${q}`);
     },
-    getSourceDocItems: (type: 'quotation' | 'po' | 'pi', id: number) =>
+    getSourceDocItems: (type: 'quotation' | 'po' | 'po_received' | 'pi', id: number) =>
       request<SaleReportSourceDocResponse>(`/sale-reports/source-doc/${type}/${id}`),
     create: (data: {
       companyId?: number;

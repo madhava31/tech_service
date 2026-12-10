@@ -56,7 +56,7 @@ router.get('/received', async (req, res) => {
     const rows = await db
       .prepare(
         `SELECT p.id, p.po_number AS number, p.po_date AS date, p.po_number AS client_po_ref, 'Received' AS status,
-                q.id AS quotation_id, q.number AS quotation_number, c.name AS company_name,
+                q.id AS quotation_id, q.company_id, q.number AS quotation_number, c.name AS company_name,
                 ${value} AS total
            FROM quotation_po p
            JOIN quotation q ON q.id = p.quotation_id
