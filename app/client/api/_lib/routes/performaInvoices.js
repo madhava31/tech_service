@@ -66,7 +66,7 @@ router.get('/', async (req, res) => {
   try {
     const rows = await db
       .prepare(
-        `SELECT pi.*, q.number AS quotation_number, q.total, c.name AS company_name
+        `SELECT pi.*, q.number AS quotation_number, q.total, q.company_id, c.name AS company_name
          FROM performa_invoice pi
          JOIN quotation q ON q.id = pi.quotation_id
          JOIN company c ON c.id = q.company_id

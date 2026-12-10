@@ -76,7 +76,7 @@ router.get('/', async (req, res) => {
     const own = isAdmin(req) ? '' : 'WHERE q.created_by_user_id = ?';
     const rows = await db
       .prepare(
-        `SELECT po.*, q.number AS quotation_number, q.total, c.name AS company_name
+        `SELECT po.*, q.number AS quotation_number, q.total, q.company_id, c.name AS company_name
          FROM purchase_order po
          JOIN quotation q ON q.id = po.quotation_id
          JOIN company c ON c.id = q.company_id

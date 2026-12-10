@@ -6,6 +6,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
+import { syncReportInvoice, removeReportInvoices } from '../sales/reportInvoice.js';
 import { addInvoicePrefixCondition, PREFIX_SQL } from '../sales/invoicePrefix.js';
 
 const router = Router();
@@ -726,6 +727,8 @@ router.post('/', requireAuth, async (req, res) => {
     return reportId;
     });
 
+    // A confirmed report made from a quotation also becomes the invoice of that quotation (same number, date, quantities).
+    if (status === 'CONFIRMED') await syncReportInvoice(reportId);
     res.status(201).json({ id: reportId, report_number: reportNumber, status, stock_tracked: withStock });
   } catch (err) {
     console.error('Failed to create sale report:', err);
@@ -863,6 +866,8 @@ router.put('/:id', requireAuth, async (req, res) => {
     return applyReportStock(updated, userId);
     });
 
+    // The invoice made from this report follows its edits.
+    if (existing.status === 'CONFIRMED') await syncReportInvoice(reportId);
     res.json({ id: reportId, status: existing.status, stock: stock ? { out: stock.out, back: stock.back } : null });
   } catch (err) {
     console.error('Failed to update sale report:', err);
@@ -895,6 +900,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
       return withStock ? applyReportStock(existing, await resolveUserId(req.user)) : null;
     });
 
+    await syncReportInvoice(reportId);
     res.json({ id: reportId, status: 'CONFIRMED', stock: moved ? { out: moved.out, back: moved.back } : null });
   } catch (err) {
     console.error('Failed to confirm sale report:', err);
@@ -947,15 +953,16 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
     }
 
     const withStock = await dcStockReady();
-    const reports = withStock ? await db.prepare(`SELECT * FROM sale_report WHERE id = ANY(?)`).all(numericIds) : [];
+    const reports = await db.prepare(`SELECT * FROM sale_report WHERE id = ANY(?)`).all(numericIds);
     const userId = withStock ? await resolveUserId(req.user) : null;
     await db.transaction(async () => {
       await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ANY(?)`).run(numericIds);
       await db.prepare(`DELETE FROM sale_report WHERE id = ANY(?)`).run(numericIds);
       // Confirmed reports that took stock out put it back (unless other papers of the same order still need it).
-      for (const r of reports) if (r.stock_tracked && r.status === 'CONFIRMED') await applyReportStock(r, userId, { sr: [r.id] });
+      for (const r of withStock ? reports : []) if (r.stock_tracked && r.status === 'CONFIRMED') await applyReportStock(r, userId, { sr: [r.id] });
     });
 
+    await removeReportInvoices(reports);
     res.json({ success: true, deletedCount: numericIds.length, keptFromInvoices: keptIds.length });
   } catch (err) {
     console.error('Failed to bulk delete sale reports:', err);
@@ -987,6 +994,7 @@ router.delete('/:id', requireAuth, requireAdminFor('delete sale reports'), async
       if (putBack) await applyReportStock(existing, userId, { sr: [reportId] });
     });
 
+    await removeReportInvoices([existing]);
     res.json({ success: true, id: reportId, report_number: existing.report_number });
   } catch (err) {
     console.error('Failed to delete sale report:', err);
