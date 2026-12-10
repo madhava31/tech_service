@@ -7,6 +7,7 @@ import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
 import { syncReportInvoice, removeReportInvoices } from '../sales/reportInvoice.js';
+import { removeInvoiceRecord } from '../quotations/invoices.js';
 import { addInvoicePrefixCondition, PREFIX_SQL } from '../sales/invoicePrefix.js';
 
 const router = Router();
@@ -161,7 +162,7 @@ router.get('/', requireAuth, async (req, res) => {
           SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) AS confirmed_count,
           SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_count,
           SUM(CASE WHEN sale_date::text = CURRENT_DATE::text THEN 1 ELSE 0 END) AS today_count,
-          COALESCE(SUM(CASE WHEN status = 'CONFIRMED' THEN total_amount ELSE 0 END), 0) AS total_confirmed_value
+          COALESCE(SUM(CASE WHEN status = 'CONFIRMED' THEN subtotal ELSE 0 END), 0) AS total_confirmed_value
         FROM sale_report
       `)
       .get();
@@ -194,9 +195,10 @@ router.get('/', requireAuth, async (req, res) => {
         sales_engineer_code: r.sales_engineer_code || null,
         status: r.status,
         subtotal: Number(r.subtotal || 0),
-        tax_percent: Number(r.tax_percent || 0),
-        tax_amount: Number(r.tax_amount || 0),
-        total_amount: Number(r.total_amount || 0),
+        // Sale reports carry no GST: the total is the subtotal (also for reports saved before this).
+        tax_percent: 0,
+        tax_amount: 0,
+        total_amount: Number(r.subtotal || 0),
         notes: r.notes || '',
         total_items: Number(r.total_items || 0),
         total_quantity: Number(r.total_quantity || 0),
@@ -346,19 +348,27 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
     // Previously sold quantities across CONFIRMED sale reports for this quotation
     const previouslySoldRows = await db
       .prepare(`
-        SELECT sri.product_id, COALESCE(SUM(sri.quantity), 0) AS sold_qty
+        SELECT sri.product_id, regexp_replace(lower(sri.part_number_snapshot), '[^a-z0-9]', '', 'g') AS part_key, COALESCE(SUM(sri.quantity), 0) AS sold_qty
         FROM sale_report_item sri
         JOIN sale_report sr ON sr.id = sri.sale_report_id
         WHERE sr.source_quotation_id = ? AND sr.status = 'CONFIRMED'
-        GROUP BY sri.product_id
+        GROUP BY sri.product_id, regexp_replace(lower(sri.part_number_snapshot), '[^a-z0-9]', '', 'g')
       `)
       .all(quotationId);
 
-    const soldMap = new Map((previouslySoldRows || []).map((r) => [r.product_id, Number(r.sold_qty)]));
+    // Sold per product. A line sold from another product with the same part number (the user picked which one leaves
+    // the warehouse) still counts against the quotation line of that part number.
+    const quotedProducts = new Set(quoteItems.map((qi) => qi.product_id));
+    const soldMap = new Map();
+    const soldByPart = new Map();
+    for (const r of previouslySoldRows || []) {
+      soldMap.set(r.product_id, (soldMap.get(r.product_id) || 0) + Number(r.sold_qty));
+      if (!quotedProducts.has(r.product_id) && r.part_key) soldByPart.set(r.part_key, (soldByPart.get(r.part_key) || 0) + Number(r.sold_qty));
+    }
 
     const items = quoteItems.filter((qi) => !receivedPoQty || receivedPoQty.has(Number(qi.id))).map((qi) => {
       const originalQty = receivedPoQty ? receivedPoQty.get(Number(qi.id)) : Number(qi.qty || 0);
-      const soldQty = soldMap.get(qi.product_id) || 0;
+      const soldQty = (soldMap.get(qi.product_id) || 0) + (soldByPart.get(String(qi.part_no || '').toLowerCase().replace(/[^a-z0-9]/g, '')) || 0);
       const remainingQty = Math.max(0, originalQty - soldQty);
       const price = Number(qi.final_unit_price || qi.actual_unit_price || qi.price || 0);
 
@@ -538,9 +548,9 @@ router.get('/:id', requireAuth, async (req, res) => {
       sales_engineer_code: report.sales_engineer_code || null,
       status: report.status,
       subtotal: Number(report.subtotal || 0),
-      tax_percent: Number(report.tax_percent || 0),
-      tax_amount: Number(report.tax_amount || 0),
-      total_amount: Number(report.total_amount || 0),
+      tax_percent: 0,
+      tax_amount: 0,
+      total_amount: Number(report.subtotal || 0),
       notes: report.notes || '',
       created_at: report.created_at,
       confirmed_at: report.confirmed_at,
@@ -663,10 +673,10 @@ router.post('/', requireAuth, async (req, res) => {
       });
     }
 
-    // A sale report from an external PO or PI carries no GST.
-    const taxP = sourceType === 'DIRECT_EXTERNAL' ? 0 : Number(taxPercent) || 0;
-    const taxAmount = Number(((subtotal * taxP) / 100).toFixed(2));
-    const totalAmount = Math.round(subtotal + taxAmount);
+    // Sale reports carry no GST (any case): the total is the sum of the item prices.
+    const taxP = 0;
+    const taxAmount = 0;
+    const totalAmount = Number(subtotal.toFixed(2));
 
     const validUserId = await resolveUserId(req.user, 'sale_report');
 
@@ -813,10 +823,10 @@ router.put('/:id', requireAuth, async (req, res) => {
 
     const invoiceNumber = fromInvoice ? existing.invoice_number : bodyInvoiceNumber;
 
-    // A sale report from an external PO or PI carries no GST.
-    const taxP = (sourceType || existing.source_type) === 'DIRECT_EXTERNAL' ? 0 : Number(taxPercent) || 0;
-    const taxAmount = Number(((subtotal * taxP) / 100).toFixed(2));
-    const totalAmount = Math.round(subtotal + taxAmount);
+    // Sale reports carry no GST (any case): the total is the sum of the item prices.
+    const taxP = 0;
+    const taxAmount = 0;
+    const totalAmount = Number(subtotal.toFixed(2));
 
     let updatedSalesEngineerId = existing.sales_engineer_id;
     if (req.body.salesEngineerId !== undefined || req.body.sales_engineer_id !== undefined) {
@@ -952,6 +962,24 @@ router.post('/:id/cancel', requireAuth, async (req, res) => {
   }
 });
 
+/** Deletes a report made from an invoice together with that invoice, putting the invoice's stock back. */
+async function deleteReportWithInvoice(report, userId) {
+  const orderRule = await dcStockReady();
+  const inv = report.source_quotation_id
+    ? await db
+        .prepare(`SELECT id, invoice_number${orderRule ? ', stock_tracked' : ''} FROM quotation_invoice WHERE quotation_id = ? AND invoice_number = ?`)
+        .get(Number(report.source_quotation_id), report.invoice_number)
+    : null;
+  await db.transaction(async () => {
+    if (inv) {
+      await removeInvoiceRecord(Number(report.source_quotation_id), inv, userId);
+    } else {
+      await db.prepare(`DELETE FROM sale_report_item WHERE sale_report_id = ?`).run(report.id);
+      await db.prepare(`DELETE FROM sale_report WHERE id = ?`).run(report.id);
+    }
+  });
+}
+
 /**
  * POST /api/sale-reports/bulk-delete
  * Delete multiple Sale Reports and their line items
@@ -967,12 +995,15 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
     if (numericIds.length === 0) {
       return res.status(400).json({ error: 'No valid numeric IDs provided' });
     }
-    // Reports made from an invoice stay as long as the invoice does (delete the invoice on its quotation instead).
-    const fromInvoices = (await db.prepare(`SELECT id, invoice_number, notes, source_quotation_id FROM sale_report WHERE id = ANY(?)`).all(numericIds)).filter(isInvoiceReport);
-    const keptIds = fromInvoices.map((r) => Number(r.id));
-    numericIds = numericIds.filter((id) => !keptIds.includes(id));
+    // Reports made from an invoice are deleted together with their invoice (its stock comes back).
+    const fromInvoices = (await db.prepare(`SELECT id, report_number, invoice_number, notes, source_quotation_id FROM sale_report WHERE id = ANY(?)`).all(numericIds)).filter(isInvoiceReport);
+    const invoiceUser = fromInvoices.length ? await resolveUserId(req.user) : null;
+    for (const r of fromInvoices) await deleteReportWithInvoice(r, invoiceUser);
+    const doneIds = fromInvoices.map((r) => Number(r.id));
+    const keptIds = [];
+    numericIds = numericIds.filter((id) => !doneIds.includes(id));
     if (numericIds.length === 0) {
-      return res.status(409).json({ error: 'These reports come from invoices. Delete the invoice on its quotation to remove its report.' });
+      return res.json({ success: true, deletedCount: doneIds.length, keptFromInvoices: 0 });
     }
 
     const withStock = await dcStockReady();
@@ -986,7 +1017,7 @@ router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'),
     });
 
     await removeReportInvoices(reports);
-    res.json({ success: true, deletedCount: numericIds.length, keptFromInvoices: keptIds.length });
+    res.json({ success: true, deletedCount: numericIds.length + doneIds.length, keptFromInvoices: keptIds.length });
   } catch (err) {
     console.error('Failed to bulk delete sale reports:', err);
     sendRouteError(res, err, 500, 'Failed to bulk delete sale reports');
@@ -1004,8 +1035,10 @@ router.delete('/:id', requireAuth, requireAdminFor('delete sale reports'), async
 
     const existing = await db.prepare(`SELECT * FROM sale_report WHERE id = ?`).get(reportId);
     if (!existing) return res.status(404).json({ error: 'Sale report not found' });
+    // A report made from an invoice goes together with that invoice, and the invoice's stock comes back.
     if (isInvoiceReport(existing)) {
-      return res.status(409).json({ error: `This report comes from invoice ${existing.invoice_number}. Delete the invoice on its quotation to remove it.` });
+      await deleteReportWithInvoice(existing, await resolveUserId(req.user));
+      return res.json({ success: true, id: reportId, report_number: existing.report_number });
     }
 
     const putBack = (await dcStockReady()) && existing.stock_tracked && existing.status === 'CONFIRMED';

@@ -12,3 +12,8 @@ test('extra quantity goes on the last line; unknown or empty products are skippe
   const lines = [{ id: 1, product_id: 6, qty: 1 }];
   assert.deepEqual(allocateToLines(lines, [{ product_id: 6, quantity: 2 }, { product_id: 9, quantity: 1 }, { product_id: null, quantity: 1 }, { product_id: 6, quantity: 0 }]), [{ quotation_item_id: 1, qty: 2 }]);
 });
+
+test('a report line from another product with the same part number goes on the quotation line of that part number', () => {
+  const lines = [{ id: 7, product_id: 1, part_no: 'WBA-1', qty: 5 }];
+  assert.deepEqual(allocateToLines(lines, [{ product_id: 2, part_no: ' wba 1 ', quantity: 3 }]), [{ quotation_item_id: 7, qty: 3 }]);
+});

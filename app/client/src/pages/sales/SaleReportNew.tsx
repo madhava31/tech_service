@@ -68,8 +68,6 @@ export default function SaleReportNew() {
   const [noStock, setNoStock] = useState(false);
   // Editing a confirmed report: saving brings its stock in line with the new quantities. ownOut is what it took out so far.
   const [editingConfirmed, setEditingConfirmed] = useState(false);
-  // The GST % the saved report had, when it is opened for editing: the form starts without GST (the original price), see below.
-  const [hadGst, setHadGst] = useState(0);
   // Made automatically from an invoice: editable, but its invoice number is fixed (it ties the report to the invoice).
   const [fromInvoice, setFromInvoice] = useState(false);
   const [ownOut, setOwnOut] = useState<Record<string, number>>({});
@@ -80,7 +78,6 @@ export default function SaleReportNew() {
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [sourceReference, setSourceReference] = useState('');
   const [notes, setNotes] = useState('');
-  const [taxPercent, setTaxPercent] = useState<number>(18);
 
   // Direct External Fields
   const [companyName, setCompanyName] = useState('');
@@ -150,10 +147,7 @@ export default function SaleReportNew() {
         setInvoiceNumber(rep.invoice_number || '');
         setSourceReference(rep.source_reference || '');
         setNotes(rep.notes || '');
-        // A report saved with GST opens without it: the item prices are the original (before-GST) prices, so with GST 0 the
-        // total is that original price. Saving keeps it that way; type a GST % again to keep GST.
-        setHadGst(Number(rep.tax_percent) > 0 ? Number(rep.tax_percent) : 0);
-        setTaxPercent(Number(rep.tax_percent) > 0 ? 0 : rep.tax_percent);
+        // Sale reports carry no GST: the total is the sum of the item prices.
         setCompanyId(rep.company_id);
         setCompanyName(rep.company_name_snapshot);
         setPhoneNumber(rep.phone_number_snapshot || '');
@@ -384,6 +378,21 @@ export default function SaleReportNew() {
     );
   };
 
+  // Products of the catalogue that share this part number (their names differ): the user picks which one leaves the warehouse.
+  const samePartProducts = (partNo: string) => {
+    // Same part number ignoring capitals, spaces and dashes (WBA-1, wba 1 and WBA1 are one part).
+    const norm = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const key = norm(partNo);
+    return key ? products.filter((p) => norm(p.part_no) === key) : [];
+  };
+  const chooseProduct = (id: string, productId: number) => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return;
+    setLineItems(
+      lineItems.map((it) => (it.id === id ? { ...it, productId: prod.id, description: prod.description, hsnSac: prod.hsn_sac || it.hsnSac } : it))
+    );
+  };
+
   // Calculations
   const activeItems = lineItems.filter((it) => it.selected);
   const subtotal = activeItems.reduce((sum, it) => {
@@ -391,11 +400,8 @@ export default function SaleReportNew() {
     const p = Number(it.unitPrice) || 0;
     return sum + q * p;
   }, 0);
-  // A sale report from an external PO or PI carries no GST.
-  const noGst = sourceMode === 'DIRECT_EXTERNAL';
-  const effectiveTax = noGst ? 0 : Number(taxPercent) || 0;
-  const taxAmount = Number(((subtotal * effectiveTax) / 100).toFixed(2));
-  const totalAmount = Math.round(subtotal + taxAmount);
+  // Sale reports carry no GST (any of the three cases): the total is the sum of the item prices.
+  const totalAmount = Number(subtotal.toFixed(2));
 
   // Stock check validation
   const stockValidationErrors = useMemo(() => {
@@ -473,7 +479,7 @@ export default function SaleReportNew() {
         poId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'po' ? Number(selectedDocId) : undefined,
         piId: sourceMode === 'INTERNAL_DOCUMENT' && selectedDocType === 'pi' ? Number(selectedDocId) : undefined,
         notes: notes.trim() || undefined,
-        taxPercent: effectiveTax,
+        taxPercent: 0,
         // The challans ticked for a report without a quotation.
         dcIds: linkedQuotationId || noStock ? [] : dcPicks,
         ...(noStock ? { noStock: true } : {}),
@@ -573,22 +579,6 @@ export default function SaleReportNew() {
           )}
         </div>
       </div>
-
-      {hadGst > 0 && (
-        <div className="ts-card ts-white flex flex-wrap items-center justify-between gap-3" style={{ padding: 12 }}>
-          <p className="m-0 text-[13px]">
-            <b>This report was saved with {hadGst}% GST.</b>{' '}
-            {taxPercent > 0
-              ? `GST is back at ${taxPercent}%.`
-              : 'It is open here without GST, so the total is the original price. Save to remove the GST from this report.'}
-          </p>
-          {taxPercent !== hadGst && (
-            <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setTaxPercent(hadGst)}>
-              Keep {hadGst}% GST
-            </button>
-          )}
-        </div>
-      )}
 
       {editingConfirmed && (
         <div className="ts-card ts-white" style={{ padding: 12 }}>
@@ -888,21 +878,6 @@ export default function SaleReportNew() {
             />
           </div>
 
-          {/* Tax Percent (none for an external PO or PI) */}
-          {!noGst && <div>
-            <label className="ts-lbl">
-              GST / Tax Percent (%)
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              value={taxPercent}
-              onChange={(e) => setTaxPercent(Number(e.target.value))}
-              className="ts-fi"
-            />
-          </div>}
-
           {/* Notes */}
           <div>
             <label className="ts-lbl">
@@ -1035,8 +1010,31 @@ export default function SaleReportNew() {
                       <td className="px-3 py-3 font-mono font-semibold text-fg whitespace-nowrap">
                         {it.partNo}
                       </td>
-                      <td className="px-3 py-3 max-w-xs truncate text-fg" title={it.description}>
-                        {it.description}
+                      <td className="px-3 py-3 max-w-xs text-fg" title={it.description}>
+                        {(() => {
+                          const options = samePartProducts(it.partNo);
+                          if (options.length < 2) return <span className="block truncate">{it.description}</span>;
+                          return (
+                            <div className="flex flex-col gap-1">
+                              <select
+                                value={it.productId}
+                                onChange={(e) => chooseProduct(it.id, Number(e.target.value))}
+                                disabled={!it.selected}
+                                className="ts-fi !py-1 !text-[12.5px]"
+                                title="Several products share this part number. Choose the one that leaves the warehouse."
+                                aria-label={`Product for ${it.partNo}`}
+                              >
+                                {options.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.description} (Avail: {stockMap[p.id]?.available ?? 0})
+                                  </option>
+                                ))}
+                                {!options.some((p) => p.id === it.productId) && <option value={it.productId}>{it.description}</option>}
+                              </select>
+                              <span className="text-[11px] text-warn">Same part number as {options.length - 1} other product{options.length > 2 ? 's' : ''}: choose which one to deduct.</span>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 font-mono text-subtle">
                         {it.hsnSac || '—'}
@@ -1134,12 +1132,6 @@ export default function SaleReportNew() {
             <span className="text-xs text-subtle block font-sans">Subtotal</span>
             <span className="text-fg font-semibold">{formatINR(subtotal)}</span>
           </div>
-          {!noGst && (
-            <div className="text-right">
-              <span className="text-xs text-subtle block font-sans">GST ({taxPercent}%)</span>
-              <span className="text-fg font-semibold">{formatINR(taxAmount)}</span>
-            </div>
-          )}
           <div className="text-right pl-4 border-l border-line2">
             <span className="text-xs text-subtle block font-sans">Total Amount</span>
             <span className="text-xl text-fg font-bold">{formatINR(totalAmount)}</span>

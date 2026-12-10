@@ -815,8 +815,8 @@ router.get('/sales/reports', async (req, res) => {
         (SELECT COUNT(*) FROM sale_report_item i WHERE i.sale_report_id = sr.id) AS item_count,
         (SELECT COALESCE(SUM(i.quantity), 0) FROM sale_report_item i WHERE i.sale_report_id = sr.id) AS total_quantity,
         COALESCE(sr.subtotal, 0) AS subtotal,
-        COALESCE(sr.tax_amount, 0) AS tax_amount,
-        COALESCE(sr.total_amount, 0) AS total_amount,
+        0 AS tax_amount,
+        COALESCE(sr.subtotal, 0) AS total_amount,
         sr.notes
       FROM sale_report sr
       LEFT JOIN company c ON c.id = sr.company_id
@@ -882,7 +882,6 @@ router.get('/sales/reports', async (req, res) => {
       { header: 'Items', key: 'item_count', type: 'number', align: 'right', minWidth: 8 },
       { header: 'Total Qty', key: 'total_quantity', type: 'number', align: 'right', minWidth: 10 },
       { header: 'Subtotal (₹)', key: 'subtotal', type: 'currency', align: 'right', minWidth: 16 },
-      { header: 'GST (₹)', key: 'tax_amount', type: 'currency', align: 'right', minWidth: 14 },
       { header: 'Total (₹)', key: 'total_amount', type: 'currency', align: 'right', minWidth: 16 },
       { header: 'Notes', key: 'notes', minWidth: 24 },
     ];

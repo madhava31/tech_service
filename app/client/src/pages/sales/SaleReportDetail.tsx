@@ -4,6 +4,7 @@ import {
   api,
   SaleReportDetailResponse,
 } from '../../api';
+import { useAuth } from '../../auth';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -73,6 +74,7 @@ function StatusBadge({ status }: { status: string }) {
 export default function SaleReportDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const isAdmin = useAuth().user?.role === 'admin';
 
   const [report, setReport] = useState<SaleReportDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -124,6 +126,31 @@ export default function SaleReportDetail() {
     } catch (err: any) {
       setError(err.message || 'Failed to cancel sale report');
     } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!report) return;
+    const noStockNow = report.stock_tracked === false;
+    const lines = [
+      `Delete sale report ${report.report_number}?`,
+      report.from_invoice ? `It was made from invoice ${report.invoice_number}: that invoice on the quotation is deleted too.` : '',
+      report.status === 'CONFIRMED'
+        ? noStockNow
+          ? 'This sale took no stock out, so stock does not change.'
+          : 'The stock it took out goes back to the warehouse.'
+        : '',
+      'This cannot be undone.',
+    ].filter(Boolean);
+    if (!window.confirm(lines.join('\n\n'))) return;
+    setActionLoading(true);
+    setError('');
+    try {
+      await api.saleReports.delete(report.id);
+      navigate('/sale-reports');
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete sale report');
       setActionLoading(false);
     }
   };
@@ -222,6 +249,18 @@ export default function SaleReportDetail() {
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit</span>
             </Link>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleDelete}
+              disabled={actionLoading}
+              className="ts-btn ts-ghost ts-xs !text-bad disabled:opacity-50"
+              title="Delete this sale report (the stock it took out goes back)"
+            >
+              Delete
+            </button>
           )}
 
           {report.status === 'CONFIRMED' && (
@@ -448,17 +487,9 @@ export default function SaleReportDetail() {
         {/* Pricing Summary */}
         <div className="p-5 bg-tile border-t border-line2 flex justify-end">
           <div className="w-64 space-y-2 text-xs font-mono">
-            <div className="flex justify-between text-subtle">
-              <span>Subtotal:</span>
-              <span className="text-fg font-semibold">{formatINR(report.subtotal)}</span>
-            </div>
-            <div className="flex justify-between text-subtle">
-              <span>GST ({report.tax_percent}%):</span>
-              <span className="text-fg font-semibold">{formatINR(report.tax_amount)}</span>
-            </div>
-            <div className="flex justify-between pt-2 border-t border-line2 text-sm">
-              <span className="text-fg font-bold">Grand Total:</span>
-              <span className="text-fg font-bold text-base">{formatINR(report.total_amount)}</span>
+            <div className="flex justify-between pt-2 text-sm">
+              <span className="text-fg font-bold">Total:</span>
+              <span className="text-fg font-bold text-base">{formatINR(report.subtotal)}</span>
             </div>
           </div>
         </div>

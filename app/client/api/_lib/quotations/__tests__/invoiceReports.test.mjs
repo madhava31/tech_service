@@ -88,8 +88,8 @@ describe('an invoice in Sale Reports', () => {
     assert.equal(r.sales_engineer_id, 5);
     assert.equal(r.warehouse_id, 2, 'the warehouse the invoice took the goods from');
     assert.equal(r.subtotal, 2000);
-    assert.equal(r.tax_amount, 360);
-    assert.equal(r.total_amount, 2360);
+    assert.equal(r.tax_amount, 0, "sale reports carry no GST");
+    assert.equal(r.total_amount, 2000);
     assert.match(r.sql, /'CONFIRMED'/);
     assert.deepEqual(state.items, [{ sale_report_id: r.id, product_id: 40, quantity: 2, unit_price: 1000, total_price: 2000 }]);
   });
@@ -132,7 +132,7 @@ describe('an invoice in Sale Reports', () => {
   });
 
   test('figures: each line at its own GST rate', () => {
-    assert.deepEqual(reportFigures([{ qty: 2, unit_price: 100, tax_rate: 18 }, { qty: 1, unit_price: 50, tax_rate: 5 }]), { subtotal: 250, taxAmount: 38.5, total: 289 });
+    assert.deepEqual(reportFigures([{ qty: 2, unit_price: 100, tax_rate: 18 }, { qty: 1, unit_price: 50, tax_rate: 5 }]), { subtotal: 250, taxAmount: 0, total: 250 });
   });
 });
 

@@ -16,6 +16,7 @@ const isoDay = (v) => String(v instanceof Date ? v.toISOString() : v).slice(0, 1
  * Returns [{ quotation_item_id, qty }]. A report line with no product, or a product not on the quotation, is skipped.
  */
 export function allocateToLines(lines, items) {
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const left = new Map();
   const out = new Map();
   const add = (id, q) => out.set(id, (out.get(id) || 0) + q);
@@ -23,7 +24,9 @@ export function allocateToLines(lines, items) {
     const pid = Number(it.product_id);
     let need = Number(it.quantity);
     if (!pid || !(need > 0)) continue;
-    const mine = lines.filter((l) => Number(l.product_id) === pid);
+    let mine = lines.filter((l) => Number(l.product_id) === pid);
+    // The user may have picked another product with the same part number to leave the warehouse: match by part number.
+    if (!mine.length && it.part_no) mine = lines.filter((l) => l.part_no && norm(l.part_no) === norm(it.part_no));
     if (!mine.length) continue;
     for (const l of mine) {
       if (need <= 1e-9) break;
@@ -55,8 +58,8 @@ export async function syncReportInvoice(reportId) {
         .prepare(`SELECT id FROM quotation_invoice WHERE quotation_id = ? AND lower(btrim(invoice_number)) = lower(?) ${mine ? 'AND id <> ?' : ''}`)
         .get(...[qid, number, ...(mine ? [mine.id] : [])]);
       if (clash) return null; // someone recorded that invoice by hand: keep it
-      const lines = await db.prepare(`SELECT id, product_id, qty FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(qid);
-      const items = allocateToLines(lines, await db.prepare(`SELECT product_id, quantity FROM sale_report_item WHERE sale_report_id = ?`).all(rep.id));
+      const lines = await db.prepare(`SELECT id, product_id, part_no, qty FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(qid);
+      const items = allocateToLines(lines, await db.prepare(`SELECT product_id, part_number_snapshot AS part_no, quantity FROM sale_report_item WHERE sale_report_id = ?`).all(rep.id));
       if (!items.length) return null;
       const day = isoDay(rep.sale_date);
       const due = addDays(day, Number.isFinite(Number(quotation.payment_due_days)) ? Number(quotation.payment_due_days) : 30);

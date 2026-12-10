@@ -6,6 +6,7 @@ import {
   Warehouse,
 } from '../../api';
 import { Pagination } from '../../components/Pagination';
+import { useAuth } from '../../auth';
 import {
   Search,
   Filter,
@@ -65,6 +66,7 @@ function StatusBadge({ status }: { status: string }) {
 export default function SaleReportList() {
   const navigate = useNavigate();
 
+  const isAdmin = useAuth().user?.role === 'admin';
   const [reports, setReports] = useState<SaleReport[]>([]);
   const [total, setTotal] = useState(0);
   const [kpi, setKpi] = useState({
@@ -147,6 +149,23 @@ export default function SaleReportList() {
   useEffect(() => {
     api.inventory.listWarehouses().then(setWarehouses).catch(console.error);
   }, []);
+
+  const handleDelete = async (r: SaleReport) => {
+    const msg = [
+      `Delete sale report ${r.report_number}?`,
+      r.status === 'CONFIRMED'
+        ? 'Stock it took out goes back to the warehouse (a sale marked "no stock out" changes no stock). A report made from an invoice is deleted together with that invoice.'
+        : '',
+      'This cannot be undone.',
+    ].filter(Boolean).join('\n\n');
+    if (!window.confirm(msg)) return;
+    try {
+      await api.saleReports.delete(r.id);
+      fetchReports();
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete sale report');
+    }
+  };
 
   // Fetch sale reports
   const fetchReports = async () => {
@@ -642,6 +661,16 @@ export default function SaleReportList() {
                         >
                           View
                         </Link>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(report)}
+                            className="ts-btn ts-ghost ts-xs !text-bad"
+                            title="Delete this sale report"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

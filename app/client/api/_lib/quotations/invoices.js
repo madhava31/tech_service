@@ -456,6 +456,32 @@ export async function restoreInvoiceStock(invoices, userId, why = 'removed') {
   return units;
 }
 
+/**
+ * Removes one invoice with its sale report and puts its stock back. Call inside a transaction.
+ * inv: { id, invoice_number, stock_tracked? } (stock_tracked only when migration 024 is applied).
+ */
+export async function removeInvoiceRecord(quotationId, inv, userId) {
+  const orderRule = await dcStockReady();
+  // The sale report made from this invoice goes with it.
+  await removeInvoiceReport(quotationId, inv.invoice_number);
+  if (orderRule && inv.stock_tracked) {
+    // Migration 024: the order keeps what its other papers (a delivery challan, a sale report) still need out;
+    // only the rest comes back.
+    await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
+    await applyOrderStock({ quotationId }, {
+      ref: { type: INVOICE_STOCK_REF, id: inv.id },
+      backRef: { type: INVOICE_VOID_REF, id: inv.id },
+      reason: `Invoice ${inv.invoice_number} removed`,
+      userId,
+      extra: { inv: [inv.id] },
+    });
+    await releaseInvoiceSerials([inv.id]);
+    return;
+  }
+  await restoreInvoiceStock([inv], userId, 'removed');
+  await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
+}
+
 /** DELETE /api/quotations/:id/invoices/:invoiceId : removes an invoice recorded by mistake and puts its stock back. */
 export async function deleteInvoice(req, res) {
   try {
@@ -466,26 +492,7 @@ export async function deleteInvoice(req, res) {
       .get(Number(req.params.invoiceId), Number(req.params.id));
     if (!inv) return res.status(404).json({ error: 'Invoice not found' });
     const userId = await resolveUserId(req.user);
-    await db.transaction(async () => {
-      // The sale report made from this invoice goes with it.
-      await removeInvoiceReport(Number(req.params.id), inv.invoice_number);
-      if (orderRule && inv.stock_tracked) {
-        // Migration 024: the order keeps what its other papers (a delivery challan, a sale report) still need out;
-        // only the rest comes back.
-        await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
-        await applyOrderStock({ quotationId: Number(req.params.id) }, {
-          ref: { type: INVOICE_STOCK_REF, id: inv.id },
-          backRef: { type: INVOICE_VOID_REF, id: inv.id },
-          reason: `Invoice ${inv.invoice_number} removed`,
-          userId,
-          extra: { inv: [inv.id] },
-        });
-        await releaseInvoiceSerials([inv.id]);
-        return;
-      }
-      await restoreInvoiceStock([inv], userId, 'removed');
-      await db.prepare(`DELETE FROM quotation_invoice WHERE id = ?`).run(inv.id);
-    });
+    await db.transaction(() => removeInvoiceRecord(Number(req.params.id), inv, userId));
     res.json({ ok: true });
   } catch (err) {
     sendRouteError(res, err, 500, 'Unable to remove the invoice. Please try again.');

@@ -44,18 +44,12 @@ export async function nextReportNumber(prefix = 'SR', now = new Date()) {
   return `${prefix}${fyTag}/${seq}`;
 }
 
-/** Money of the report lines: each at its quotation price, GST at the line's own rate (GST per product) or the quotation's. */
+/** Money of the report lines: each at its quotation price. Sale reports carry no GST, so the total is the subtotal. */
 export function reportFigures(lines) {
   let subtotal = 0;
-  let tax = 0;
-  for (const l of lines) {
-    const value = Number((l.qty * l.unit_price).toFixed(2));
-    subtotal += value;
-    tax += (value * l.tax_rate) / 100;
-  }
+  for (const l of lines) subtotal += Number((l.qty * l.unit_price).toFixed(2));
   subtotal = Number(subtotal.toFixed(2));
-  const taxAmount = Number(tax.toFixed(2));
-  return { subtotal, taxAmount, total: Math.round(subtotal + taxAmount) };
+  return { subtotal, taxAmount: 0, total: subtotal };
 }
 
 async function warehouseFor(invoiceId) {
@@ -126,7 +120,7 @@ async function reportForInvoice(invoiceId, user) {
     )
     .get(
       number, inv.company_id, inv.company_name, inv.invoice_number, saleDate, inv.company_phone || null, warehouseId,
-      `Invoice ${inv.invoice_number}`, inv.quotation_id, inv.sales_engineer_id || null, subtotal, Number(inv.tax_percent) || 0,
+      `Invoice ${inv.invoice_number}`, inv.quotation_id, inv.sales_engineer_id || null, subtotal, 0,
       taxAmount, total, AUTO_NOTE, userId, userId
     );
   const add = db.prepare(
