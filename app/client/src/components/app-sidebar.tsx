@@ -111,6 +111,7 @@ const REPORTS_NAV: NavItemDef[] = [
 const SYSTEM_NAV: NavItemDef[] = [
   { label: 'Settings', path: '/settings', icon: SettingsIcon },
   { label: 'Multi-Firm & Branches', path: '/settings/multi-firm', icon: NetworkIcon },
+  { label: 'Audit Log', path: '/settings/audit-log', icon: ClipboardListIcon },
   { label: 'Admin', path: '/admin', icon: ShieldIcon },
 ];
 
@@ -243,7 +244,7 @@ export function AppSidebar({ mobileOpen = false, onMobileClose }: { mobileOpen?:
         {title}
       </div>
       {items.map((item) => {
-        if (item.path === '/admin' && user.role !== 'admin') return null;
+        if ((item.path === '/admin' || item.path === '/settings/audit-log') && user.role !== 'admin') return null;
 
         if (item.children) {
           return (

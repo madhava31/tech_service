@@ -805,6 +805,22 @@ export interface QuotationStockAnalysisResponse {
   };
 }
 
+export interface AuditLogEntry {
+  at: string;
+  category: string;
+  category_label: string;
+  action: string;
+  summary: string;
+  link: string | null;
+  user: string | null;
+}
+
+export interface AuditLogResponse {
+  entries: AuditLogEntry[];
+  total: number;
+  categories: { key: string; label: string }[];
+}
+
 export interface SalesEngineer {
   id: number;
   code: string;
@@ -813,6 +829,10 @@ export interface SalesEngineer {
   email: string | null;
   phone: string | null;
   active: number;
+  designation?: string | null;
+  department?: string | null;
+  branch_id?: number | null;
+  joining_date?: string | null;
   created_at: string;
   updated_at: string;
   target_amount?: number;
@@ -1923,6 +1943,12 @@ export const api = {
   },
   admin: {
     stats: () => request<{ counts: Record<string, number>; dbSizeBytes: number }>('/admin/stats'),
+    /** The audit log: what was done in the ERP (stock changes, invoices, POs, …), newest first. Admin only. */
+    auditLog: (params: { category?: string; q?: string; user?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+      return request<AuditLogResponse>(`/admin/audit-log${qs.toString() ? `?${qs}` : ''}`);
+    },
     deleteImport: (id: number) => request<{ ok: true }>(`/admin/imports/${id}`, { method: 'DELETE' }),
     // Clear the cached lists so the deleted row doesn't stay on screen for up to 60s
     // (there is no realtime push on Vercel to invalidate them).
@@ -2534,7 +2560,7 @@ export const api = {
       clearCache('engineers');
       return res;
     },
-    update: async (id: number, data: Partial<SalesEngineer>) => {
+    update: async (id: number, data: Partial<SalesEngineer> & { branchId?: number | null; joiningDate?: string | null }) => {
       const res = await request<SalesEngineer>(`/engineers/${id}`, { method: 'PUT', body: JSON.stringify(data) });
       clearCache('engineers');
       return res;

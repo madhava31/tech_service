@@ -4,6 +4,7 @@ import { requireAdmin } from '../auth/middleware.js';
 import { USERNAME_RULE, PASSWORD_MIN, PASSWORD_MAX } from './auth.js';
 import { hashPassword } from '../auth/password.js';
 import { createBackupHandler } from '../backup/dataBackup.js';
+import { listAuditLog } from '../audit/log.js';
 
 const router = Router();
 router.use(requireAdmin);
@@ -25,6 +26,18 @@ router.get('/stats', async (req, res) => {
     res.json({ counts, dbSizeBytes });
   } catch (err) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  }
+});
+
+// ---------- Audit log (admin only through router.use above): what was done, when, to which document and by whom ----------
+
+router.get('/audit-log', async (req, res) => {
+  try {
+    const { category, q, user, from, to, limit, offset } = req.query;
+    res.json(await listAuditLog({ category, q, user, from, to, limit, offset }));
+  } catch (err) {
+    console.error('Failed to load the audit log:', err);
+    res.status(500).json({ error: 'Could not load the audit log. Please try again.' });
   }
 });
 

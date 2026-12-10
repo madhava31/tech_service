@@ -29,6 +29,7 @@ const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const SentPoForm = lazy(() => import('./pages/SentPoForm'));
 const PerformaInvoices = lazy(() => import('./pages/PerformaInvoices'));
 const PerformaInvoiceEdit = lazy(() => import('./pages/PerformaInvoiceEdit'));
+const AuditLog = lazy(() => import('./pages/AuditLog'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InactiveCustomers = lazy(() => import('./pages/InactiveCustomers'));
 const AwaitingCustomerResponse = lazy(() => import('./pages/AwaitingCustomerResponse'));
@@ -195,6 +196,7 @@ export default function App() {
             <Route path="/settings/multi-firm" element={<MultiFirmSettings />} />
             <Route path="/settings/multi-firm/branches/:branchId/documents" element={<BranchDocumentSettings />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
+            {user.role === 'admin' && <Route path="/settings/audit-log" element={<AuditLog />} />}
           </Routes>
         </Suspense>
       </ErrorBoundary>

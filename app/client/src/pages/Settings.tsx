@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, CompanySettings } from '../api';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { pdfFirstPageToPng } from '../lib/pdfToImage';
 import { shrinkImage, dataUrlKb, LOGO_LIMITS, SIGNATURE_LIMITS } from '../lib/shrinkImage';
@@ -116,6 +117,11 @@ export default function Settings() {
             Configure organisation details, branding, default quotation terms, and invoice numbering.
           </p>
           {!isAdmin && <p className="m-0 mt-1 text-[12.5px] text-warn">Only an administrator can change these settings. You can view them here.</p>}
+          {isAdmin && (
+            <Link to="/settings/audit-log" className="inline-block mt-2 text-[13px] text-subtle hover:text-fg hover:underline">
+              Audit log: see every stock change, invoice, PO and more →
+            </Link>
+          )}
         </div>
         <button
           onClick={save}
