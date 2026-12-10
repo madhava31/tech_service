@@ -3,6 +3,7 @@ const LABELS: Record<string, string> = {
   accepted: 'PO received',
   negotiation: 'Negotiation',
   pi_generated: 'PI generated',
+  partly_invoiced: 'Partly invoiced',
   invoiced: 'Invoiced',
   partly_paid: 'Partly paid',
   paid: 'Paid',
@@ -11,6 +12,8 @@ const LABELS: Record<string, string> = {
 /** What happened after the PO: invoices recorded and money received (both 0 when unknown). */
 export interface QuotationProgress {
   invoice_count?: number | null;
+  /** True when every quoted quantity is invoiced; false with invoices means "Partly invoiced". Missing is read as complete. */
+  invoice_complete?: boolean | null;
   paid_amount?: number | null;
   total?: number | null;
 }
@@ -27,7 +30,7 @@ export function quotationStage(status: string | null | undefined, piCount?: numb
   const total = Number(progress?.total) || 0;
   if (paid > 0 && total > 0 && paid >= total - 0.5) return 'paid';
   if (paid > 0) return 'partly_paid';
-  if (Number(progress?.invoice_count) > 0) return 'invoiced';
+  if (Number(progress?.invoice_count) > 0) return progress?.invoice_complete === false ? 'partly_invoiced' : 'invoiced';
   if (Number(piCount) > 0) return 'pi_generated';
   return 'accepted';
 }
@@ -40,5 +43,5 @@ export function quotationStatusLabel(status: string | null | undefined, piCount?
 
 /** The chip class of a stage. The stages after the PO get their own names (ts-q_paid, ...), so other chips keep theirs. */
 export function quotationStageClass(stage: string): string {
-  return ['pi_generated', 'invoiced', 'partly_paid', 'paid'].includes(stage) ? `ts-q_${stage}` : `ts-${stage}`;
+  return ['pi_generated', 'partly_invoiced', 'invoiced', 'partly_paid', 'paid'].includes(stage) ? `ts-q_${stage}` : `ts-${stage}`;
 }

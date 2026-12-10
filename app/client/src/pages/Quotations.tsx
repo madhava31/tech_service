@@ -368,6 +368,7 @@ export default function Quotations() {
     { name: 'Sent', key: 'sent' },
     { name: 'PO received', key: 'accepted' },
     { name: 'PI generated', key: 'pi_generated' },
+    { name: 'Partly invoiced', key: 'partly_invoiced' },
     { name: 'Invoiced', key: 'invoiced' },
     { name: 'Partly paid', key: 'partly_paid' },
     { name: 'Paid', key: 'paid' },

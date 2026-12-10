@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, DeliveryChallanListRow, PerformaInvoice, PurchaseOrder, Quotation, QuotationFollowUp, QuotationPoList, QuotationRevisionList, QuotationInvoiceList } from '../api';
+import { api, DeliveryChallanListRow, PerformaInvoice, PurchaseOrder, Quotation, QuotationFollowUp, QuotationPoList, QuotationRevisionList, QuotationInvoiceList, QuotationProgress } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName, showToast } from '../lib/savePdf';
 import { CopyIcon, DownloadIcon, FileTextIcon, MailIcon, PencilIcon, Trash2 } from 'lucide-react';
@@ -10,6 +10,7 @@ import { InvoiceModal } from '../components/InvoiceModal';
 import { EditPoReceivedModal } from '../components/EditPoReceivedModal';
 import { dispatchState } from '../lib/dispatch';
 import { NegotiateModal } from '../components/NegotiateModal';
+import { QuotationItemProgress } from '../components/QuotationItemProgress';
 import { quotationStatusLabel, quotationStage, quotationStageClass } from '../lib/quotationStatus';
 import { isManualOrderNumber } from '../lib/manualOrder';
 import { useAuth } from '../auth';
@@ -45,6 +46,7 @@ export default function QuotationDetail() {
   const [emailOpen, setEmailOpen] = useState(false);
   // PO received (migration 008). null until loaded, and stays null while the database update has not been applied.
   const [poList, setPoList] = useState<QuotationPoList | null>(null);
+  const [progress, setProgress] = useState<QuotationProgress | null>(null);
   const [poModalOpen, setPoModalOpen] = useState(false);
   // Invoices (migration 012). null until loaded, and stays null while the database update has not been applied.
   const [invList, setInvList] = useState<QuotationInvoiceList | null>(null);
@@ -119,6 +121,7 @@ export default function QuotationDetail() {
     api.quotations.get(quotationId).then(setQuotation).catch((e) => setError(e.message));
     api.quotations.poReceived.list(quotationId).then(setPoList).catch(() => setPoList(null));
     api.quotations.invoices.list(quotationId).then(setInvList).catch(() => setInvList(null));
+    api.quotations.progress({ quotation_id: quotationId }).then((r) => setProgress(r.quotations[0] || null)).catch(() => setProgress(null));
     api.quotations.invoices
       .stock(quotationId)
       .then((r) => setLineStock(Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, available: x.available, already_sent: x.already_sent }]))))
@@ -568,6 +571,17 @@ It cannot be undone.`)) return;
           onClose={() => setPoModalOpen(false)}
           onSaved={load}
         />
+      )}
+
+      {/* Item-wise progress: which items were ordered and invoiced, on which PO, invoice number and date */}
+      {progress && progress.items.some((it) => it.pos.length || it.invoices.length) && (
+        <section className="ts-card ts-white" style={{ marginBottom: 16 }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <b className="text-[13px] text-fg">Order and invoice progress</b>
+            <span className="text-[12.5px] text-subtle">Invoiced {progress.invoiced_total} of {progress.quoted_total}{progress.pending_total > 0 ? ` · ${progress.pending_total} pending` : ' · complete'}</span>
+          </div>
+          <QuotationItemProgress q={progress} />
+        </section>
       )}
 
       {/* POs received (typed by hand), with the items each one ordered */}

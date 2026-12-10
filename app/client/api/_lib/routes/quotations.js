@@ -13,13 +13,14 @@ import { readInstrument, saveInstrument } from '../quotations/instrument.js';
 import { readSerialNo, saveSerialNo } from '../quotations/serialNo.js';
 import { requirePoReceived, listPos, createPo, deletePo, updatePo } from '../quotations/poReceived.js';
 import { poSerialOptions } from '../quotations/poSerials.js';
+import { quotationProgress } from '../quotations/progress.js';
 import { restoreToSent } from '../quotations/restoreToSent.js';
 import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceStock, invoicesReady, restoreInvoiceStock } from '../quotations/invoices.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { dcStockReady, applyOrderStock } from '../stock/orderStock.js';
 import { releaseInvoiceSerials } from '../inventory/serials.js';
 import { removeQuotationInvoiceReports } from '../sales/invoiceReports.js';
-import { stageSql, isAfterPoStage } from '../quotations/stage.js';
+import { stageSql, isAfterPoStage, INVOICE_COMPLETE_SQL } from '../quotations/stage.js';
 import { NEGOTIATION, ALL_STATUSES, EDITABLE_STATUSES, MODULE_EDITABLE_STATUSES, statusChangeError, takeRevisionSnapshot, dropUnchangedRevision, listRevisions } from '../quotations/negotiation.js';
 import { requireSalesTeam, getSalesTeam, saveSalesTeam, validateTeam, setTeamFromIds, salesTeamReady } from '../quotations/salesTeam.js';
 import { defaultTerms, saveCustomTerms, storedTerms } from '../quotations/terms.js';
@@ -73,6 +74,7 @@ export async function progressColumns() {
   const pay = await paymentsReady();
   return `,
            ${inv ? '(SELECT COUNT(*) FROM quotation_invoice iv WHERE iv.quotation_id = q.id)::int' : '0'} AS invoice_count,
+           ${inv ? `${INVOICE_COMPLETE_SQL} AS invoice_complete` : 'FALSE AS invoice_complete'},
            ${pay ? '(SELECT COALESCE(SUM(qp.amount), 0) FROM quotation_payment qp WHERE qp.quotation_id = q.id)::float8' : '0::float8'} AS paid_amount`;
 }
 
@@ -318,6 +320,7 @@ router.post('/calculate-pricing', (req, res) => {
   }
 });
 
+router.get('/progress', quotationProgress);
 router.get('/stock-analysis', async (req, res) => {
   try {
     const { productId, warehouseId, requestedQuantity } = req.query;

@@ -355,6 +355,12 @@ export default function SaleReportDetail() {
               <span className="text-subtle">Invoice Number:</span>
               <span className="font-mono font-semibold text-fg">{report.invoice_number || '—'}</span>
             </div>
+            {report.source_quotation_id && (
+              <div className="flex justify-between">
+                <span className="text-subtle">Quotation progress:</span>
+                <Link className="font-medium text-fg underline" to={`/quotation-progress?quotation_id=${report.source_quotation_id}`}>Items ordered and invoiced</Link>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-subtle">Source Type:</span>
               <span className="font-medium text-fg">

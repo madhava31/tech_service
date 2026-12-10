@@ -413,6 +413,18 @@ export interface QuotationPo {
   ordered_items: number;
   items: QuotationPoItem[];
 }
+/** Item-wise progress of a quotation with a PO: what each PO ordered and each invoice billed. */
+export interface QuotationProgress {
+  id: number; number: string; date: string | null; company_id: number; company_name: string | null; status: string;
+  quoted_total: number; invoiced_total: number; pending_total: number;
+  items: {
+    quotation_item_id: number; part_no: string | null; description: string;
+    quoted_qty: number; ordered_qty: number; invoiced_qty: number; pending_qty: number;
+    state: 'quoted' | 'ordered' | 'partly_invoiced' | 'invoiced';
+    pos: { po_number: string; po_date: string | null; qty: number }[];
+    invoices: { invoice_number: string; invoice_date: string | null; qty: number; sale_report_id: number | null; report_number: string | null }[];
+  }[];
+}
 /** Serial numbers a PO holds for one line, and which units are in stock for the picker. */
 export interface PoSerialOptions {
   available: boolean;
@@ -560,6 +572,8 @@ export interface Quotation {
   pi_count?: number;
   /** How many invoices are recorded (the status then shows "Invoiced"). */
   invoice_count?: number;
+  /** False while some quoted quantity is not invoiced yet (the status then shows "Partly invoiced"). */
+  invoice_complete?: boolean;
   /** The payments received so far (the status then shows "Partly paid", or "Paid" once it covers the total). */
   paid_amount?: number;
   sales_engineer_code?: string | null;
@@ -1683,6 +1697,8 @@ export const api = {
       clearCache('quotations');
       return res;
     },
+    progress: (p: { company_id?: number; quotation_id?: number; q?: string } = {}) =>
+      request<{ quotations: QuotationProgress[] }>(`/quotations/progress?${new URLSearchParams(Object.entries(p).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString()}`),
     poReceived: {
       list: (id: number) => request<QuotationPoList>(`/quotations/${id}/po-received`),
       serialOptions: (id: number, poId?: number) => request<PoSerialOptions>(`/quotations/${id}/po-serial-options${poId ? `?po_id=${poId}` : ''}`),
