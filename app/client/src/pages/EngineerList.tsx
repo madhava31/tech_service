@@ -3,6 +3,7 @@ import { DownloadLink } from '../components/DownloadLink';
 import { Link } from 'react-router-dom';
 import { api, SalesEngineer, EngineerPerformanceSummary, EngineerPerformance } from '../api';
 import { queryClient } from '../lib/queryClient';
+import { EngineerEditModal } from '../components/EngineerEditModal';
 import { Trash2, Upload, Plus, Download, X } from 'lucide-react';
 
 export default function EngineerList() {
@@ -27,6 +28,9 @@ export default function EngineerList() {
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [savingEngineer, setSavingEngineer] = useState(false);
+
+  // Edit Engineer Modal State
+  const [editingEngineer, setEditingEngineer] = useState<SalesEngineer | null>(null);
 
   // Target Modal State
   const [targetModalEngineer, setTargetModalEngineer] = useState<SalesEngineer | null>(null);
@@ -518,6 +522,13 @@ export default function EngineerList() {
                       <td className="px-4 py-3 text-center">
                         <div className="flex items-center justify-center space-x-2">
                           <button
+                            onClick={() => setEditingEngineer(eng)}
+                            className="ts-btn ts-ghost ts-xs"
+                            title="Edit the engineer's details"
+                          >
+                            Edit
+                          </button>
+                          <button
                             onClick={() => {
                               setTargetModalEngineer(eng);
                               setTargetAmountInput(targetVal > 0 ? targetVal : '');
@@ -545,6 +556,11 @@ export default function EngineerList() {
           </table>
         </div>
       </div>
+
+      {/* Edit Engineer Modal */}
+      {editingEngineer && (
+        <EngineerEditModal engineer={editingEngineer} onClose={() => setEditingEngineer(null)} onSaved={() => { setEditingEngineer(null); loadData(true); }} />
+      )}
 
       {/* Add Engineer Modal */}
       {showAddModal && (

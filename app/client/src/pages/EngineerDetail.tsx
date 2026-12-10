@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, SalesEngineer, EngineerSalesTarget, EngineerPerformance } from '../api';
+import { EngineerEditModal } from '../components/EngineerEditModal';
 
 export default function EngineerDetail() {
   const { id } = useParams();
@@ -12,6 +13,7 @@ export default function EngineerDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const [editing, setEditing] = useState(false);
   const [fiscalYear, setFiscalYear] = useState('2026-27');
   const [targetInput, setTargetInput] = useState<number | string>('');
   const [savingTarget, setSavingTarget] = useState(false);
@@ -82,6 +84,8 @@ export default function EngineerDetail() {
             <h1 className="ts-title">{engineer.name}</h1>
             <p className="text-xs text-subtle font-mono mt-0.5">Code: {engineer.code} | Email: {engineer.email || '—'} | Phone: {engineer.phone || '—'}</p>
           </div>
+          <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setEditing(true)} className="ts-btn ts-ghost ts-xs">Edit details</button>
           <select
             value={fiscalYear}
             onChange={(e) => setFiscalYear(e.target.value)}
@@ -90,8 +94,11 @@ export default function EngineerDetail() {
             <option value="2026-27">FY 2026-27</option>
             <option value="2025-26">FY 2025-26</option>
           </select>
+          </div>
         </div>
       </div>
+
+      {editing && <EngineerEditModal engineer={engineer} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); loadData(); }} />}
 
       {/* Target Progress Card */}
       <div className="ts-card ts-white ts-tbl space-y-4">

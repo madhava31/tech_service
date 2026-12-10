@@ -127,24 +127,53 @@ export async function updateEngineer(id, { code, employeeCode, name, email, phon
 
   const activeVal = active !== undefined ? (active ? 1 : 0) : (isActive !== undefined ? (isActive ? 1 : 0) : existing.is_active);
   const codeVal = code !== undefined ? String(code).trim() : (employeeCode !== undefined ? String(employeeCode).trim() : existing.employee_code);
+  const nameVal = name !== undefined ? String(name).trim() : existing.name;
+  if (!nameVal) throw new Error('Engineer name is required');
+  if (!codeVal) throw new Error('Engineer code is required');
+  if (codeVal.length > 40) throw new Error('The engineer code can be at most 40 characters');
+  if (nameVal.length > 120) throw new Error('The name can be at most 120 characters');
+
+  // Text details: empty means "none" (stored as NULL), never the word "null".
+  const optional = (v, current, label, max) => {
+    if (v === undefined) return current;
+    const t = v === null ? '' : String(v).trim();
+    if (t.length > max) throw new Error(`${label} can be at most ${max} characters`);
+    return t || null;
+  };
+  const emailVal = optional(email, existing.email, 'The email', 160);
+  if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) throw new Error('Enter a valid email address');
+  const phoneVal = optional(phone, existing.phone, 'The phone number', 40);
+  const designationVal = optional(designation, existing.designation, 'The designation', 80);
+  const departmentVal = optional(department, existing.department, 'The department', 80);
+
+  let branchVal = existing.branch_id;
+  if (branchId !== undefined) {
+    if (branchId === null || branchId === '') branchVal = null;
+    else {
+      branchVal = Number(branchId);
+      if (!Number.isInteger(branchVal) || branchVal <= 0) throw new Error('Choose a valid branch');
+    }
+  }
+  let joiningVal = existing.joining_date;
+  if (joiningDate !== undefined) {
+    if (joiningDate === null || joiningDate === '') joiningVal = null;
+    else {
+      const day = String(joiningDate).slice(0, 10);
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
+      if (!ok) throw new Error('Enter a valid joining date');
+      joiningVal = day;
+    }
+  }
+
+  const clash = await db.prepare(`SELECT id FROM sales_engineer WHERE LOWER(BTRIM(employee_code)) = LOWER(?) AND id <> ?`).get(codeVal, engId);
+  if (clash) throw new Error(`Employee code '${codeVal}' already exists`);
 
   await db.prepare(`
     UPDATE sales_engineer
     SET employee_code = ?, name = ?, email = ?, phone = ?, designation = ?, department = ?,
         branch_id = ?, is_active = ?, joining_date = ?, updated_at = NOW()
     WHERE id = ?
-  `).run(
-    codeVal,
-    name !== undefined ? String(name).trim() : existing.name,
-    email !== undefined ? String(email).trim() : existing.email,
-    phone !== undefined ? String(phone).trim() : existing.phone,
-    designation !== undefined ? String(designation).trim() : existing.designation,
-    department !== undefined ? String(department).trim() : existing.department,
-    branchId !== undefined ? branchId : existing.branch_id,
-    activeVal,
-    joiningDate !== undefined ? joiningDate : existing.joining_date,
-    engId
-  );
+  `).run(codeVal, nameVal, emailVal, phoneVal, designationVal, departmentVal, branchVal, activeVal, joiningVal, engId);
 
   return getEngineerById(engId);
 }
