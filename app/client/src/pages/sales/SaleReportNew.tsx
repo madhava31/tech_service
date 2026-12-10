@@ -382,8 +382,19 @@ export default function SaleReportNew() {
   const samePartProducts = (partNo: string) => {
     // Same part number ignoring capitals, spaces and dashes (WBA-1, wba 1 and WBA1 are one part).
     const norm = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    // The product name without its pack size (PK/100, pack of 50, 80 pcs), so pack sizes of one item group together.
+    const base = (d: string) => norm((d || '').replace(/\b(pk|pack)\.?\s*\/?\s*(of\s*)?\d+\b/gi, '').replace(/\b\d+\s*(pcs|nos|pc|no)\b/gi, ''));
     const key = norm(partNo);
-    return key ? products.filter((p) => norm(p.part_no) === key) : [];
+    if (!key) return [];
+    const cur = products.find((p) => norm(p.part_no) === key);
+    const curBase = cur ? base(cur.description) : '';
+    return products.filter((p) => {
+      const np = norm(p.part_no);
+      if (np === key) return true;
+      // Pack sizes often carry their own part number that extends the base one (WBA1038, WBA1038-50).
+      if (key.length >= 5 && np.length >= 5 && (np.startsWith(key) || key.startsWith(np))) return true;
+      return curBase.length >= 6 && base(p.description) === curBase;
+    });
   };
   const chooseProduct = (id: string, productId: number) => {
     const prod = products.find((p) => p.id === productId);
@@ -1031,7 +1042,7 @@ export default function SaleReportNew() {
                                 ))}
                                 {!options.some((p) => p.id === it.productId) && <option value={it.productId}>{it.description}</option>}
                               </select>
-                              <span className="text-[11px] text-warn">Same part number as {options.length - 1} other product{options.length > 2 ? 's' : ''}: choose which one to deduct.</span>
+                              <span className="text-[11px] text-warn">{options.length - 1} similar product{options.length > 2 ? 's' : ''} (same part number or other pack size): choose which one to deduct.</span>
                             </div>
                           );
                         })()}
