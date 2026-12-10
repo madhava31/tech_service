@@ -381,7 +381,8 @@ export function InvoiceModal({
           ) : (
             <div className="flex flex-col gap-1.5">
               {lines.map((it) => {
-                const r = rows.find((x) => x.id === it.id)!;
+                const r = rows.find((x) => x.id === it.id);
+                if (!r) return null;
                 const left = leftOf(it);
                 return (
                   <label key={it.id} className={`flex items-center gap-3 rounded-lg border border-line2 px-3 py-2 ${r.checked ? 'bg-surface' : ''}`}>

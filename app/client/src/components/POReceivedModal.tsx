@@ -219,7 +219,8 @@ export function POReceivedModal({
               <span className="text-right">Ordered</span>
             </div>
             {items.filter((it) => it.id !== undefined).map((it) => {
-              const r = rows.find((x) => x.id === it.id)!;
+              const r = rows.find((x) => x.id === it.id);
+              if (!r) return null;
               const before = alreadyOrdered[it.id as number];
               const over = !hasEarlierPo && r.checked && Number(r.qty) > Number(it.qty);
               return (
