@@ -297,6 +297,12 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
                   </div>
                 )}
 
+                {!newKey && !editing && (
+                  <div className="rounded-lg border border-line2 bg-surface2 p-3 text-[12.5px]">
+                    <b>New: the whole ERP in one Excel file.</b> Quotations, PO Received, Invoices, Performa Invoices, Sale Reports, Stock and more, one sheet each, refreshed together. To get it, create a link below with <b>Create my live link</b>: the next screen shows your quotations link and, under it, <b>Whole ERP in one Excel file</b> with a tick box for each sheet and a <b>Copy workbook link</b> button. A link made earlier cannot show its address again, so create a new one.
+                  </div>
+                )}
+
                 {!newKey && !editing && active.length < maxActive && cols && (
                   <div className="rounded-lg border border-line2 p-3 flex flex-col gap-2">
                     <b>Columns for a new link</b>
