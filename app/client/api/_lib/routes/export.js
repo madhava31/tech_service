@@ -14,6 +14,11 @@ const router = Router();
 /**
  * Universal Excel Workbook Builder
  */
+/** 15 -> "15%", 12.5 -> "12.5%". */
+export const pctText = (n) => `${Number.isInteger(n) ? n : +n.toFixed(2)}%`;
+/** 500 -> "₹500.00". */
+export const rupeeText = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 function fillSheet(workbook, { title, sheetName, columns, data, filters, clean = false }) {
   // clean: the layout the live Excel link uses. The header is in row 1 and the data follows at once, with no title block,
   // so Excel's "Get Data" finds the column names by itself. The normal download keeps the title block (header in row 5).
@@ -88,9 +93,15 @@ function fillSheet(workbook, { title, sheetName, columns, data, filters, clean =
       } else if (col.type === 'integer' && typeof val === 'number') {
         cell.value = val;
         cell.numFmt = '#,##0';
+      } else if (col.type === 'percent' && typeof val === 'number' && clean) {
+        // The live Excel link: Power Query reads cell values and drops number formats (10% would arrive as 0.1), so write text.
+        cell.value = pctText(val);
       } else if (col.type === 'percent' && typeof val === 'number') {
         cell.value = val / 100;
         cell.numFmt = '0.0%';
+      } else if (col.type === 'discount' && val && typeof val === 'object' && clean) {
+        // Same for the discount: "10%" for a percentage, "₹500.00" for rupees, as in the ERP.
+        cell.value = Number.isFinite(val.percent) ? pctText(val.percent) : Number.isFinite(val.amount) ? rupeeText(val.amount) : '';
       } else if (col.type === 'discount' && val && typeof val === 'object') {
         // A discount as it was entered: { percent: 15 } shows 15%, { amount: 500 } shows ₹500.00.
         if (Number.isFinite(val.percent)) {

@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { buildQuotationExport, exportColumnsFor, expandToProductRows, packagePriceOnFirstRow } = await import('../../routes/export.js');
+const { buildQuotationExport, exportColumnsFor, expandToProductRows, packagePriceOnFirstRow, generateExcelBuffer } = await import('../../routes/export.js');
 const { default: db } = await import('../../db/index.js');
 const { default: ExcelJS } = await import('exceljs');
 
@@ -58,7 +58,7 @@ describe('one row per product', () => {
     assert.deepEqual(rows[0], ['Date', 'Quotation No', 'Company Name', 'Part Number', 'Quantity', 'List Price (₹)', 'Discount', 'Price After Discount (₹)', 'Total Price (₹)', 'Customer Name']);
     assert.equal(rows.length, 4, 'header + 2 product rows + 1 row for the quotation without products');
     assert.equal(rows[1][1], 'Q-1', 'oldest first: the quotation without products comes first');
-    assert.deepEqual(rows[2].slice(1, 9), ['Q-2', 'Laurus Labs', 'P-1', 2, 500, 50, 450, 900]);
+    assert.deepEqual(rows[2].slice(1, 9), ['Q-2', 'Laurus Labs', 'P-1', 2, 500, '\u20b950.00', 450, 900]);
     assert.deepEqual(rows[3].slice(1, 4), ['Q-2', 'Laurus Labs', 'P-2']);
     assert.equal(rows[3][6] ?? '', '', 'no discount on P-2: an empty cell');
   });
@@ -160,12 +160,21 @@ describe('discount as entered, and dates as DD-MM-YYYY', () => {
     const ws = await cells({ layout: '2', columns: 'part_no,item_discount' });
     const pct = ws.getRow(2).getCell(2);
     assert.equal(ws.getRow(2).getCell(1).value, 'PCT');
-    assert.equal(pct.value, 0.15);
-    assert.equal(pct.numFmt, '0%');
+    // The live link writes text: Power Query reads values, not number formats, so a number would arrive as 0.15.
+    assert.equal(pct.value, '15%');
     const amt = ws.getRow(3).getCell(2);
-    assert.equal(amt.value, 120, 'the ₹120 per unit entered, not 120 x 2');
-    assert.equal(amt.numFmt, '₹#,##0.00');
+    assert.equal(amt.value, '\u20b9120.00', 'the ₹120 per unit entered, not 120 x 2');
     assert.equal(ws.getRow(4).getCell(2).value ?? '', '');
+  });
+
+  test('live link (clean): a discount is text as in the ERP (10%, \u20b9500.00) because Excel Power Query drops number formats', async () => {
+    const columns = [{ header: 'Discount', key: 'd', type: 'discount' }, { header: 'Rate', key: 'r', type: 'percent' }];
+    const data = [{ d: { percent: 10 }, r: 12.5 }, { d: { percent: 12.5 }, r: 18 }, { d: { amount: 500 }, r: 0 }, { d: null, r: 5 }];
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await generateExcelBuffer({ title: 'T', sheetName: 'S', columns, data, clean: true }));
+    const ws = wb.worksheets[0];
+    assert.deepEqual([2, 3, 4, 5].map((r) => ws.getRow(r).getCell(1).value ?? ''), ['10%', '12.5%', '\u20b9500.00', '']);
+    assert.deepEqual([2, 3].map((r) => ws.getRow(r).getCell(2).value), ['12.5%', '18%']);
   });
 
   test('the quotation date is a real date shown as DD-MM-YYYY', async () => {
