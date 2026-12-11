@@ -545,7 +545,7 @@ router.get('/', async (req, res) => {
       .all(...itemsParams);
 
     // Global stage counts aggregated in database
-    const stageCounts = { All: 0, Draft: 0, Sent: 0, Negotiation: 0, Accepted: 0, 'PO received': 0, 'PI generated': 0, Invoiced: 0, 'Partly paid': 0, Paid: 0, Rejected: 0 };
+    const stageCounts = { All: 0, Draft: 0, Sent: 0, Negotiation: 0, Accepted: 0, 'PO received': 0, 'PI generated': 0, 'Partly invoiced': 0, Invoiced: 0, 'Partly paid': 0, Paid: 0, Rejected: 0 };
     // The stage counts follow the chosen number series (and the user's own quotations when not an admin), nothing else.
     const countWhere = [];
     const countParams = [];
@@ -554,7 +554,7 @@ router.get('/', async (req, res) => {
     const globalCountRows = await db
       .prepare(`SELECT status, COUNT(*) AS count FROM (SELECT ${stage} AS status FROM quotation q ${countWhere.length ? `WHERE ${countWhere.join(' AND ')}` : ''}) s GROUP BY status`)
       .all(...countParams);
-    const AFTER_PO_NAMES = { pi_generated: 'PI generated', invoiced: 'Invoiced', partly_paid: 'Partly paid', paid: 'Paid' };
+    const AFTER_PO_NAMES = { pi_generated: 'PI generated', partly_invoiced: 'Partly invoiced', invoiced: 'Invoiced', partly_paid: 'Partly paid', paid: 'Paid' };
     let totalAll = 0;
     for (const r of globalCountRows) {
       const c = Number(r.count || 0);

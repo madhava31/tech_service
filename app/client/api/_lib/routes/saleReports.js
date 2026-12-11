@@ -6,7 +6,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
-import { syncReportInvoice, removeReportInvoices } from '../sales/reportInvoice.js';
+import { syncReportInvoice, removeReportInvoices, resyncReportInvoices } from '../sales/reportInvoice.js';
 import { removeInvoiceRecord } from '../quotations/invoices.js';
 import { addInvoicePrefixCondition, PREFIX_SQL } from '../sales/invoicePrefix.js';
 
@@ -984,6 +984,20 @@ async function deleteReportWithInvoice(report, userId) {
  * POST /api/sale-reports/bulk-delete
  * Delete multiple Sale Reports and their line items
  */
+/**
+ * POST /api/sale-reports/resync-invoices?dry=1 : makes the quotation invoices that confirmed reports are missing (admin).
+ * With dry=1 it only lists them. A report entered with just the customer PO number is linked to that PO's quotation.
+ */
+router.post('/resync-invoices', requireAuth, requireAdminFor('resync sale report invoices'), async (req, res) => {
+  try {
+    const dryRun = String(req.query.dry ?? '1') !== '0';
+    const changes = await resyncReportInvoices({ dryRun });
+    res.json({ dryRun, count: changes.length, changes });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Could not resync the invoices.');
+  }
+});
+
 router.post('/bulk-delete', requireAuth, requireAdminFor('delete sale reports'), async (req, res) => {
   try {
     const { ids } = req.body;
