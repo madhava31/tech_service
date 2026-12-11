@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { MovementDateField, todayIST } from './MovementDateField';
 
-type Mode = 'add' | 'reduce' | 'set';
+type Mode = 'add' | 'reduce' | 'set' | 'damage';
+
+const DAMAGE_REASON = 'Damaged stock';
 
 /**
  * Edit a product's stock in one warehouse from the Stock Intelligence window: add units, take units off, or set the
- * counted quantity. It is saved as a normal stock adjustment (with a reason), so it shows in the stock ledger and in the
- * Stock In / Out report like an adjustment made from Operations.
+ * counted quantity, or record units as damaged. It is saved as a normal stock adjustment (with a reason), so it shows in the
+ * stock ledger and in the Stock In / Out report like an adjustment made from Operations. Damaged units come off the stock
+ * and the reason starts with "Damaged", so they can be found in the ledger.
  */
 export default function EditStockModal({
   product,
@@ -49,7 +52,7 @@ export default function EditStockModal({
   const qty = Number(quantity);
   const current = onHand ?? 0;
   // The change to save: + for more stock, - for less.
-  const change = !quantity || Number.isNaN(qty) ? 0 : mode === 'add' ? qty : mode === 'reduce' ? -qty : qty - current;
+  const change = !quantity || Number.isNaN(qty) ? 0 : mode === 'add' ? qty : mode === 'reduce' || mode === 'damage' ? -qty : qty - current;
   const after = current + change;
 
   const save = async () => {
@@ -70,12 +73,14 @@ export default function EditStockModal({
         productId: product.productId,
         direction: change > 0 ? 'INCREASE' : 'DECREASE',
         quantity: Math.abs(change),
-        reason: reason.trim(),
+        reason: mode === 'damage' && !/^damaged/i.test(reason.trim()) ? `Damaged: ${reason.trim()}` : reason.trim(),
         notes: notes.trim() || undefined,
         date: date || undefined,
       });
       const wh = warehouses.find((w) => w.id === warehouseId)?.name || 'the warehouse';
-      onDone(`${product.partNo}: stock in ${wh} changed from ${current} to ${after} ${product.unit}.`);
+      onDone(mode === 'damage'
+        ? `${product.partNo}: ${Math.abs(change)} ${product.unit} recorded as damaged in ${wh}. Stock is now ${after} ${product.unit}.`
+        : `${product.partNo}: stock in ${wh} changed from ${current} to ${after} ${product.unit}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the stock change.');
     } finally {
@@ -87,6 +92,7 @@ export default function EditStockModal({
     { key: 'add', label: 'Add stock' },
     { key: 'reduce', label: 'Reduce stock' },
     { key: 'set', label: 'Set counted stock' },
+    { key: 'damage', label: 'Record damaged' },
   ];
 
   return (
@@ -117,7 +123,11 @@ export default function EditStockModal({
             <button
               key={m.key}
               type="button"
-              onClick={() => { setMode(m.key); setQuantity(''); setError(''); }}
+              onClick={() => {
+                setMode(m.key); setQuantity(''); setError('');
+                // The reason follows the mode: "Damaged stock" for damage, the usual one otherwise (a typed reason is kept).
+                setReason((r) => (m.key === 'damage' ? (r === 'Stock correction' ? DAMAGE_REASON : r) : r === DAMAGE_REASON ? 'Stock correction' : r));
+              }}
               className={`ts-btn ts-xs ${mode === m.key ? 'ts-dark' : 'ts-ghost'}`}
             >
               {m.label}
@@ -126,7 +136,7 @@ export default function EditStockModal({
         </div>
 
         <div>
-          <label className="ts-lbl">{mode === 'set' ? `Counted quantity (${product.unit})` : `Quantity (${product.unit})`}</label>
+          <label className="ts-lbl">{mode === 'set' ? `Counted quantity (${product.unit})` : mode === 'damage' ? `Damaged quantity (${product.unit})` : `Quantity (${product.unit})`}</label>
           <input type="number" min="0" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="ts-fi" autoFocus />
           {quantity !== '' && onHand !== null && change !== 0 && (
             <p className={`text-xs mt-1 ${after < 0 ? 'text-bad' : 'text-subtle'}`}>
@@ -136,9 +146,13 @@ export default function EditStockModal({
         </div>
 
         <div>
-          <label className="ts-lbl">Reason</label>
+          <label className="ts-lbl">{mode === 'damage' ? 'What happened' : 'Reason'}</label>
           <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} className="ts-fi" />
         </div>
+
+        {mode === 'damage' && (
+          <p className="text-xs text-subtle m-0">The damaged units come off the stock and are recorded in the stock history as "Damaged".</p>
+        )}
 
         <MovementDateField id="edit-stock-date" label="Date of the change" value={date} onChange={setDate} />
 
