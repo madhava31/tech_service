@@ -36,6 +36,7 @@ const AwaitingCustomerResponse = lazy(() => import('./pages/AwaitingCustomerResp
 const DraftQuotations = lazy(() => import('./pages/DraftQuotations'));
 const PurchaseOrdersNotInvoiced = lazy(() => import('./pages/PurchaseOrdersNotInvoiced'));
 const QuotationProgress = lazy(() => import('./pages/QuotationProgress'));
+const ManualOrderNew = lazy(() => import('./pages/ManualOrderNew'));
 const PaymentsDue = lazy(() => import('./pages/PaymentsDue'));
 const FlaggedSalesRecords = lazy(() => import('./pages/FlaggedSalesRecords'));
 const OverdueFollowUps = lazy(() => import('./pages/OverdueFollowUps'));
@@ -128,7 +129,7 @@ export default function App() {
             <Route path="/quotations" element={<Quotations />} />
             <Route path="/quotations/new" element={<QuotationNew />} />
             {/* A customer PO or a PI typed in by hand, with no quotation from the ERP (stored as an order record). */}
-            <Route path="/manual-orders/new" element={<QuotationNew />} />
+            <Route path="/manual-orders/new" element={<ManualOrderNew />} />
             <Route path="/manual-orders/:id" element={<QuotationDetail />} />
             <Route path="/quotations/:id/edit" element={<QuotationNew />} />
             <Route path="/quotations/:id/preview" element={<QuotationPreview />} />

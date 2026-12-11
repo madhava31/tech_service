@@ -327,7 +327,8 @@ It cannot be undone.`)) return;
         <div style={{ minWidth: 0 }}>
           <Link to={manual ? '/purchase-orders' : '/quotations'} className="ts-back">← {manual ? 'Purchase orders' : 'Quotations'}</Link>
           <div className="flex items-center gap-3 flex-wrap">
-            <h1>{quotation.number}</h1>
+            <h1>{manual && poList?.pos.length ? `PO ${poList.pos.map((p) => p.po_number).join(', ')}` : quotation.number}</h1>
+            {manual && <span className="ts-muted text-[12.5px]">{quotation.company_name}</span>}
             <span className={`ts-st ${quotationStageClass(quotationStage(quotation.status, quotation.pi_count, quotation))}`}>{quotationStatusLabel(quotation.status, quotation.pi_count, quotation)}</span>
             {manual && <span className="ts-pill ts-up" title="A PO or PI typed in by hand, with no quotation from the ERP">Manual PO / PI</span>}
           </div>
