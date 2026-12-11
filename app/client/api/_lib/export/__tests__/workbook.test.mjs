@@ -14,7 +14,7 @@ describe('sheetsFor', () => {
     assert.equal(SHEET_KEYS[0], 'quotations');
   });
   test('another user gets only the sheets built from their own quotations, and stock', () => {
-    assert.deepEqual(sheetsFor({ isAdmin: false }), ['quotations', 'po_received', 'invoices', 'performa_invoices', 'stock']);
+    assert.deepEqual(sheetsFor({ isAdmin: false }), ['quotations', 'po_received', 'invoices', 'performa_invoices', 'stock', 'stock_pe', 'stock_ts', 'stock_mt', 'stock_oem', 'stock_other']);
   });
   test('`sheets=` narrows the list; unknown names are ignored; an admin-only sheet is never given to a user', () => {
     assert.deepEqual(sheetsFor({ isAdmin: true, asked: 'stock, invoices ,nope' }), ['invoices', 'stock']);

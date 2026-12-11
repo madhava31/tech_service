@@ -392,10 +392,91 @@ export const SHEETS = {
   },
 };
 
+// Stock by the product's Make: PE = PerkinElmer, TS = Technicon Services, MT = Mettler Toledo, OEM, and Other (any other or no Make).
+const STOCK_GROUPS = {
+  pe: { label: 'PE', where: `to_jsonb(p) ->> 'make' ILIKE '%perkin%'` },
+  ts: { label: 'TS', where: `to_jsonb(p) ->> 'make' ILIKE '%technicon%'` },
+  mt: { label: 'MT', where: `to_jsonb(p) ->> 'make' ILIKE '%mettler%'` },
+  oem: { label: 'OEM', where: `to_jsonb(p) ->> 'make' ILIKE '%oem%'` },
+  other: {
+    label: 'Other',
+    where: `COALESCE(to_jsonb(p) ->> 'make', '') !~* '(perkin|technicon|mettler|oem)'`,
+  },
+};
+
+function stockSheet(group) {
+  return {
+    name: `${group.label} Stock`,
+    async build() {
+      const data = await db
+        .prepare(
+          `SELECT p.part_no, p.description, to_jsonb(p) ->> 'make' AS make, w.name AS warehouse,
+                  s.on_hand_quantity::float8 AS on_hand, s.reserved_quantity::float8 AS reserved,
+                  (s.on_hand_quantity - s.reserved_quantity)::float8 AS available, s.incoming_quantity::float8 AS incoming,
+                  COALESCE(p.default_price, 0)::float8 AS list_price,
+                  (s.on_hand_quantity * COALESCE(p.default_price, 0))::float8 AS stock_value
+             FROM inventory_stock s
+             JOIN product p ON p.id = s.product_id
+             JOIN warehouse w ON w.id = s.warehouse_id
+            WHERE ${group.where}
+            ORDER BY p.part_no, w.name
+            LIMIT ${MAX_ROWS}`
+        )
+        .all();
+      return {
+        columns: [text('Part No', 'part_no', 18), text('Description', 'description', 40), text('Make', 'make', 16), text('Warehouse', 'warehouse', 16),
+          qty('On Hand', 'on_hand'), qty('Reserved', 'reserved'), qty('Available', 'available'), qty('Incoming', 'incoming'),
+          money('List Price (₹)', 'list_price'), money('Stock Value (₹)', 'stock_value')],
+        data,
+      };
+    },
+  };
+}
+
 // TS and PE always have their own sale report sheet. Any other invoice type (another company's reports, e.g. MT) is added by
 // asking for `sale_reports_mt` in the link: the Excel link page lists every type found in the sale reports.
 SHEETS.sale_reports_ts = saleReportSheet('TS');
 SHEETS.sale_reports_pe = saleReportSheet('PE');
+for (const [k, g] of Object.entries(STOCK_GROUPS)) SHEETS[`stock_${k}`] = stockSheet(g);
+
+// Every stock movement in one sheet: what came in, what went out, and the balance after, oldest first.
+SHEETS.stock_in_out = {
+  name: 'Stock In & Out',
+  admin: true,
+  async build(ctx) {
+    const params = [];
+    const where = between('m.created_at::date', ctx, params);
+    const data = await db
+      .prepare(
+        `SELECT * FROM (
+           SELECT m.id, m.created_at, to_char(m.created_at, 'DD-MM-YYYY HH24:MI') AS moved_at, p.part_no, p.description, to_jsonb(p) ->> 'make' AS make,
+                  w.name AS warehouse,
+                  CASE
+                    WHEN m.movement_type = 'ADJUSTMENT' AND m.reason ILIKE 'Damaged%' THEN 'Damaged'
+                    ELSE CASE m.movement_type WHEN 'STOCK_IN' THEN 'Stock In' WHEN 'STOCK_OUT' THEN 'Stock Out' WHEN 'RETURN' THEN 'Return'
+                      WHEN 'ADJUSTMENT' THEN 'Adjustment' WHEN 'TRANSFER_IN' THEN 'Transfer In' WHEN 'TRANSFER_OUT' THEN 'Transfer Out'
+                      WHEN 'OPENING_STOCK' THEN 'Opening Stock' ELSE m.movement_type END
+                  END AS type,
+                  GREATEST(m.after_on_hand - m.before_on_hand, 0)::float8 AS in_qty,
+                  GREATEST(m.before_on_hand - m.after_on_hand, 0)::float8 AS out_qty,
+                  m.after_on_hand::float8 AS balance, m.reference_type, m.reference_id, m.reason
+             FROM inventory_movement m
+             JOIN product p ON p.id = m.product_id
+             JOIN warehouse w ON w.id = m.warehouse_id
+            WHERE 1=1${where}
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT ${MAX_ROWS}
+         ) x ORDER BY x.created_at ASC, x.id ASC`
+      )
+      .all(...params);
+    return {
+      columns: [text('Date', 'moved_at', 18), text('Part No', 'part_no', 18), text('Description', 'description', 36), text('Make', 'make', 16), text('Warehouse', 'warehouse', 16),
+        text('Type', 'type', 14), qty('In Qty', 'in_qty', 10), qty('Out Qty', 'out_qty', 10), qty('Balance After', 'balance', 14),
+        text('Reference Type', 'reference_type', 16), text('Reference', 'reference_id', 16), text('Reason', 'reason', 30)],
+      data,
+    };
+  },
+};
 
 export const SHEET_KEYS = Object.keys(SHEETS);
 
