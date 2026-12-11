@@ -656,6 +656,7 @@ export default function StockIntelligence() {
                         </td>
                         <td className="ts-r num text-fg">
                           {p.available} {p.unit}
+                          {(p.damaged ?? 0) > 0 && <div className="text-[11.5px] text-bad font-medium" title="Recorded as damaged and taken off the stock">{p.damaged} damaged</div>}
                         </td>
                         <td className="ts-r num text-subtle">
                           {p.reserved > 0 ? (
@@ -1591,6 +1592,12 @@ export default function StockIntelligence() {
                 <span className="text-[12.5px] text-subtle">Available</span>
                 <p className="text-base font-medium num text-good">{selectedProduct.available} {selectedProduct.unit}</p>
               </div>
+              {(selectedProduct.damaged ?? 0) > 0 && (
+                <div className="bg-tile rounded-[14px] p-3.5 space-y-1">
+                  <span className="text-[12.5px] text-subtle">Damaged</span>
+                  <p className="text-base font-medium num text-bad">{selectedProduct.damaged} {selectedProduct.unit}</p>
+                </div>
+              )}
               <div className="bg-tile rounded-[14px] p-3.5 space-y-1">
                 <span className="text-[12.5px] text-subtle">Incoming</span>
                 <p className="text-base font-medium num text-fg">+{selectedProduct.incoming} {selectedProduct.unit}</p>

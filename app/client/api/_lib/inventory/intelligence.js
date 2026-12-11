@@ -47,7 +47,7 @@ export function analyseProduct(p, d, periodDays) {
         : `${r2(available)} available. Nothing has gone out in this period.`;
   return {
     productId: p.id, partNo: p.part_no, description: p.description, unit: p.unit || 'Nos', hsnSac: p.hsn_sac || null,
-    defaultPrice: num(p.default_price), onHand, reserved, available, incoming,
+    defaultPrice: num(p.default_price), onHand, reserved, available, incoming, damaged: r2(num(p.damaged)),
     lowStockThreshold: low, criticalStockThreshold: crit,
     unitsSoldRecent: r2(recent), unitsSoldPrevious: r2(previous), revenue: 0, salesCount: num(d?.movements),
     dailyVelocity: r2(velocity), monthlyConsumption: r2(velocity * 30),
@@ -138,11 +138,13 @@ export async function getStockIntelligence(query = {}, now = Date.now()) {
       `SELECT p.id, p.part_no, p.description, p.unit, p.hsn_sac, p.default_price,
               COALESCE(SUM(s.on_hand_quantity), 0)::float8 AS on_hand, COALESCE(SUM(s.reserved_quantity), 0)::float8 AS reserved,
               COALESCE(SUM(s.incoming_quantity), 0)::float8 AS incoming,
+              (SELECT COALESCE(SUM(m.before_on_hand - m.after_on_hand), 0)::float8 FROM inventory_movement m
+                WHERE m.product_id = p.id AND m.movement_type = 'ADJUSTMENT' AND m.reason ILIKE 'Damaged%'${whId ? ' AND m.warehouse_id = ?' : ''}) AS damaged,
               COALESCE(MAX(s.low_stock_threshold), ${DEFAULT_LOW}) AS low_threshold, COALESCE(MAX(s.critical_stock_threshold), ${DEFAULT_CRITICAL}) AS critical_threshold
          FROM product p LEFT JOIN inventory_stock s ON s.product_id = p.id${whJoin}
         ${productId ? 'WHERE p.id = ?' : ''}
         GROUP BY p.id, p.part_no, p.description, p.unit, p.hsn_sac, p.default_price ORDER BY p.part_no ASC`
-    ).all(...stockParams),
+    ).all(...(whId ? [whId] : []), ...stockParams),
   ]);
   const demandRows = await db.prepare(
     `SELECT m.product_id,

@@ -3285,6 +3285,8 @@ export interface StockIntelligenceItem {
   reserved: number;
   available: number;
   incoming: number;
+  /** Units recorded as damaged (Edit stock → Record damaged), taken off the stock. */
+  damaged?: number;
   lowStockThreshold: number;
   criticalStockThreshold: number;
   unitsSoldRecent: number;

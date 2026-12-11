@@ -96,8 +96,12 @@ describe('getStockIntelligence / setLimits', () => {
     assert.equal(r.products[0].recommendation, 'RESTOCK_NOW');
     assert.equal(r.meta.periodDays, 30);
     assert.equal(r.warehouses.length, 1);
-    const d = seen.find((s) => /FROM inventory_movement m/.test(s.q));
-    assert.match(d.q, /movement_type = 'STOCK_OUT'/);
+    const d = seen.find((s) => /FROM inventory_movement m/.test(s.q) && /movement_type = 'STOCK_OUT'/.test(s.q));
+    assert.ok(d);
+    // Damaged units (Edit stock > Record damaged) are counted from adjustments whose reason starts with Damaged.
+    const p = seen.find((s) => /FROM product p LEFT JOIN/.test(s.q));
+    assert.match(p.q, /reason ILIKE 'Damaged%'/);
+    assert.equal(r.products[0].damaged, 0);
   });
 
   test('limits: saved, and bad values refused', async () => {
