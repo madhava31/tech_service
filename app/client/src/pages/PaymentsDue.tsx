@@ -15,7 +15,7 @@ export default function PaymentsDue() {
   const [data, setData] = useState<PaymentsDueData | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [onlyOverdue, setOnlyOverdue] = useState(true);
 
   useEffect(() => {
     api.dashboard.paymentsDue().then(setData).catch((e) => setError(e.message));
@@ -37,9 +37,9 @@ export default function PaymentsDue() {
   return (
     <div className="ts-page-pad flex flex-col gap-4 pb-6 min-w-0">
       <div className="ts-phead !mb-2 !block">
-        <h1 className="ts-title">Payments Due</h1>
+        <h1 className="ts-title">Payments Overdue</h1>
         <p className="ts-muted m-0 mt-1.5 text-[14px]">
-          Advance is due after the purchase order, and the balance after the performa invoice, within each quotation's due days.
+          Payments not received within the agreed days: the advance after the purchase order, the balance after the performa invoice or on the invoice's due date. Untick "Only overdue" to see everything still to come.
         </p>
       </div>
 
@@ -103,7 +103,7 @@ export default function PaymentsDue() {
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={9} className="text-subtle">
-                    {data.items.length === 0 ? 'No payments outstanding. You\'re all caught up.' : 'No matches.'}
+                    {data.items.length === 0 ? 'No payments outstanding. You\'re all caught up.' : onlyOverdue && !search && data.totals.overdue_count === 0 ? 'No overdue payments. Untick "Only overdue" to see payments still to come.' : 'No matches.'}
                   </td>
                 </tr>
               )}

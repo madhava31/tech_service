@@ -7,8 +7,9 @@ export const NAV: NavEntry[] = [
   { kind: 'link', label: 'Dashboard', path: '/', exact: true },
   { kind: 'group', key: 'sales', label: 'Sales', items: [
     { label: 'Quotations', path: '/quotations', desc: 'Proposals and their status', also: ['/draft-quotations', '/awaiting-customer-response'] },
-    { label: 'Purchase orders', path: '/purchase-orders', desc: 'Received POs, and POs sent to suppliers', also: ['/purchase-orders-not-invoiced', '/payments-due'] },
+    { label: 'Purchase orders', path: '/purchase-orders', desc: 'Received POs, and POs sent to suppliers', also: ['/purchase-orders-not-invoiced'] },
     { label: 'Performa invoices', path: '/performa-invoices', desc: 'Invoices and collection' },
+    { label: 'Payments overdue', path: '/payments-due', desc: 'Money still to come, most overdue first' },
     { label: 'Delivery challans', path: '/delivery-challans', desc: 'Dispatch documents, no prices' },
     { label: 'Sale reports', path: '/sale-reports', desc: 'Stock OUT and dispatch ledger', also: ['/flagged-sales-records'] },
     { label: 'Sales engineers', path: '/sales/engineers', desc: 'Targets and achievement' },
