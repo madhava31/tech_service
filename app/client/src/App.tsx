@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
 import AppShell from './components/layout/AppShell';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -35,7 +35,6 @@ const InactiveCustomers = lazy(() => import('./pages/InactiveCustomers'));
 const AwaitingCustomerResponse = lazy(() => import('./pages/AwaitingCustomerResponse'));
 const DraftQuotations = lazy(() => import('./pages/DraftQuotations'));
 const PurchaseOrdersNotInvoiced = lazy(() => import('./pages/PurchaseOrdersNotInvoiced'));
-const QuotationProgress = lazy(() => import('./pages/QuotationProgress'));
 const ManualOrderNew = lazy(() => import('./pages/ManualOrderNew'));
 const PaymentsDue = lazy(() => import('./pages/PaymentsDue'));
 const FlaggedSalesRecords = lazy(() => import('./pages/FlaggedSalesRecords'));
@@ -189,7 +188,7 @@ export default function App() {
             <Route path="/awaiting-customer-response" element={<AwaitingCustomerResponse />} />
             <Route path="/draft-quotations" element={<DraftQuotations />} />
             <Route path="/purchase-orders-not-invoiced" element={<PurchaseOrdersNotInvoiced />} />
-            <Route path="/quotation-progress" element={<QuotationProgress />} />
+            <Route path="/quotation-progress" element={<Navigate to="/quotations" replace />} />
             <Route path="/payments-due" element={<PaymentsDue />} />
             <Route path="/flagged-sales-records" element={<FlaggedSalesRecords />} />
             <Route path="/overdue-follow-ups" element={<OverdueFollowUps />} />

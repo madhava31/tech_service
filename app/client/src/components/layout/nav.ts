@@ -7,7 +7,6 @@ export const NAV: NavEntry[] = [
   { kind: 'link', label: 'Dashboard', path: '/', exact: true },
   { kind: 'group', key: 'sales', label: 'Sales', items: [
     { label: 'Quotations', path: '/quotations', desc: 'Proposals and their status', also: ['/draft-quotations', '/awaiting-customer-response'] },
-    { label: 'Quotation progress', path: '/quotation-progress', desc: 'Items ordered and invoiced, by company' },
     { label: 'Purchase orders', path: '/purchase-orders', desc: 'Received POs, and POs sent to suppliers', also: ['/purchase-orders-not-invoiced', '/payments-due'] },
     { label: 'Performa invoices', path: '/performa-invoices', desc: 'Invoices and collection' },
     { label: 'Delivery challans', path: '/delivery-challans', desc: 'Dispatch documents, no prices' },

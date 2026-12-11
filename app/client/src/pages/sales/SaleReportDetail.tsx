@@ -357,8 +357,8 @@ export default function SaleReportDetail() {
             </div>
             {report.source_quotation_id && (
               <div className="flex justify-between">
-                <span className="text-subtle">Quotation progress:</span>
-                <Link className="font-medium text-fg underline" to={`/quotation-progress?quotation_id=${report.source_quotation_id}`}>Items ordered and invoiced</Link>
+                <span className="text-subtle">Quotation:</span>
+                <Link className="font-medium text-fg underline" to={`/quotations/${report.source_quotation_id}`}>Items ordered and invoiced</Link>
               </div>
             )}
             <div className="flex justify-between">
