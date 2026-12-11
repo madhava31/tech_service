@@ -769,10 +769,11 @@ router.get('/procurement/requirements', async (req, res) => {
  * (status, warehouse, source, search and dates; branch and engineer as before).
  */
 export function saleReportExportWhere(query = {}) {
-  const { branchId, engineerId, warehouseId, status, sourceType, q, startDate, endDate, invoicePrefix } = query;
+  const { branchId, engineerId, warehouseId, status, sourceType, q, startDate, endDate, invoicePrefix, productId } = query;
   const conditions = [];
   const params = [];
   addInvoicePrefixCondition(conditions, params, invoicePrefix);
+  if (Number(productId) > 0) { conditions.push('EXISTS (SELECT 1 FROM sale_report_item pf WHERE pf.sale_report_id = sr.id AND pf.product_id = ?)'); params.push(Number(productId)); }
   if (branchId) { conditions.push('sr.branch_id = ?'); params.push(Number(branchId)); }
   if (engineerId) { conditions.push('sr.sales_engineer_id = ?'); params.push(Number(engineerId)); }
   if (warehouseId) { conditions.push('sr.warehouse_id = ?'); params.push(Number(warehouseId)); }
@@ -824,10 +825,10 @@ router.get('/sales/reports', async (req, res) => {
       FROM sale_report_item i
       JOIN sale_report sr ON sr.id = i.sale_report_id
       LEFT JOIN company c ON c.id = sr.company_id
-      WHERE 1=1${where.sql}
+      WHERE 1=1${where.sql}${Number(req.query.productId) > 0 ? ' AND i.product_id = ?' : ''}
       ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, i.id
       LIMIT ?
-    `).all(...where.params, limit);
+    `).all(...where.params, ...(Number(req.query.productId) > 0 ? [Number(req.query.productId)] : []), limit);
 
     const data = rows.map((r) => ({
       ...r,

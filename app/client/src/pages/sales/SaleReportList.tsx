@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   api,
   SaleReport,
@@ -84,6 +84,10 @@ export default function SaleReportList() {
   // Search & Filter state
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  // Opened from Stock Intelligence (Sales button): only the reports that sold this product, on every date.
+  const [urlParams, setUrlParams] = useSearchParams();
+  const productFilter = Number(urlParams.get('productId')) > 0 ? Number(urlParams.get('productId')) : 0;
+  const [productLabel, setProductLabel] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
@@ -91,7 +95,7 @@ export default function SaleReportList() {
   const [prefixFilter, setPrefixFilter] = useState('');
   const [prefixes, setPrefixes] = useState<{ prefix: string | null; count: number }[]>([]);
   // 'range': the date range chosen at the top of the app (the default); 'all': every date, so older reports show too.
-  const [datePreset, setDatePreset] = useState<'range' | 'all' | 'today' | 'week' | 'month'>('range');
+  const [datePreset, setDatePreset] = useState<'range' | 'all' | 'today' | 'week' | 'month'>(Number(new URLSearchParams(window.location.search).get('productId')) > 0 ? 'all' : 'range');
   const [globalDateRange, setGlobalDateRange] = useState<DateRangePreset>(getStoredDateRange);
   const [page, setPage] = useState(1);
 
@@ -177,6 +181,7 @@ export default function SaleReportList() {
         status: statusFilter || undefined,
         sourceType: sourceFilter || undefined,
         invoicePrefix: prefixFilter || undefined,
+        productId: productFilter || undefined,
         q: searchQuery.trim() || undefined,
         startDate: dateRange.startDate || undefined,
         endDate: dateRange.endDate || undefined,
@@ -209,7 +214,13 @@ export default function SaleReportList() {
 
   useEffect(() => {
     fetchReports();
-  }, [page, statusFilter, warehouseFilter, sourceFilter, prefixFilter, dateRange, searchQuery]);
+  }, [page, statusFilter, warehouseFilter, sourceFilter, prefixFilter, dateRange, searchQuery, productFilter]);
+
+  // The product's name for the filter notice.
+  useEffect(() => {
+    if (!productFilter) { setProductLabel(''); return; }
+    api.products.get(productFilter).then((p) => setProductLabel(`${p.part_no} · ${p.description}`)).catch(() => setProductLabel(`product #${productFilter}`));
+  }, [productFilter]);
 
   // Quick Confirm handler
   const handleQuickConfirm = async () => {
@@ -233,6 +244,7 @@ export default function SaleReportList() {
     setWarehouseFilter('');
     setSourceFilter('');
     setPrefixFilter('');
+    setUrlParams({});
     setDatePreset('range');
     setPage(1);
   };
@@ -243,6 +255,7 @@ export default function SaleReportList() {
     Boolean(warehouseFilter) ||
     Boolean(sourceFilter) ||
     Boolean(prefixFilter) ||
+    productFilter > 0 ||
     datePreset !== 'range';
 
   return (
@@ -268,6 +281,7 @@ export default function SaleReportList() {
               status: statusFilter || undefined,
               sourceType: sourceFilter || undefined,
               invoicePrefix: prefixFilter || undefined,
+              productId: productFilter || undefined,
               q: searchQuery.trim() || undefined,
               startDate: dateRange.startDate || undefined,
               endDate: dateRange.endDate || undefined,
@@ -497,6 +511,17 @@ export default function SaleReportList() {
           </div>
         )}
       </div>
+
+      {/* Opened for one product from Stock Intelligence */}
+      {productFilter > 0 && (
+        <div className="ts-card ts-white flex flex-wrap items-center justify-between gap-3 text-[13px]">
+          <span>
+            Sales of <b className="text-fg">{productLabel || `product #${productFilter}`}</b>:{' '}
+            {loading ? 'loading…' : total > 0 ? `${total} sale ${total === 1 ? 'report' : 'reports'} recorded (all dates).` : <b className="text-warn">no sales are recorded for this product.</b>}
+          </span>
+          <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => { setUrlParams({}); setDatePreset('range'); setPage(1); }}>Show all sale reports</button>
+        </div>
+      )}
 
       {/* Error Message */}
       {error && (

@@ -2419,8 +2419,9 @@ export const api = {
     },
   },
   saleReports: {
-    list: (params?: { warehouseId?: number; status?: string; sourceType?: string; companyId?: number; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string; limit?: number; offset?: number }) => {
+    list: (params?: { warehouseId?: number; status?: string; sourceType?: string; companyId?: number; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string; productId?: number; limit?: number; offset?: number }) => {
       const q = new URLSearchParams();
+      if (params?.productId) q.set('productId', String(params.productId));
       if (params?.warehouseId) q.set('warehouseId', String(params.warehouseId));
       if (params?.status) q.set('status', params.status);
       if (params?.sourceType) q.set('sourceType', params.sourceType);
@@ -2724,8 +2725,9 @@ export const api = {
     },
 
     /** The full Sale Reports Excel file (reports and their items), with the same filters as the page. */
-    salesReportsUrl: (params: { warehouseId?: number; status?: string; sourceType?: string; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string } = {}) => {
+    salesReportsUrl: (params: { warehouseId?: number; status?: string; sourceType?: string; q?: string; startDate?: string; endDate?: string; invoicePrefix?: string; productId?: number } = {}) => {
       const q = new URLSearchParams();
+      if (params.productId) q.set('productId', String(params.productId));
       if (params.warehouseId) q.set('warehouseId', String(params.warehouseId));
       if (params.status) q.set('status', params.status);
       if (params.sourceType) q.set('sourceType', params.sourceType);

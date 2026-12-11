@@ -80,12 +80,17 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     // Invoices recorded on quotations appear here too: add the reports of any that do not have one yet.
     await syncInvoiceReports();
-    const { warehouseId, status, sourceType, companyId, q, startDate, endDate, invoicePrefix, limit = 50, offset = 0 } = req.query;
+    const { warehouseId, status, sourceType, companyId, q, startDate, endDate, invoicePrefix, productId, limit = 50, offset = 0 } = req.query;
 
     const conditions = [];
     const params = [];
     // Invoice type: the letters the invoice number starts with (PE, TS, MT, …).
     addInvoicePrefixCondition(conditions, params, invoicePrefix);
+    // Reports that sold one product (the Sales button of Stock Intelligence).
+    if (productId && Number(productId) > 0) {
+      conditions.push(`EXISTS (SELECT 1 FROM sale_report_item pf WHERE pf.sale_report_id = sr.id AND pf.product_id = ?)`);
+      params.push(Number(productId));
+    }
 
     if (warehouseId) {
       conditions.push(`sr.warehouse_id = ?`);
