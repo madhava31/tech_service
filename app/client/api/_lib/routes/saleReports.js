@@ -153,6 +153,12 @@ router.get('/', requireAuth, async (req, res) => {
       `)
       .all(...queryParams);
 
+    // Summary cards follow the chosen invoice type (PE, TS, …), so switching the chip changes the figures; "All" is every report.
+    const sumConds = [];
+    const sumParams = [];
+    addInvoicePrefixCondition(sumConds, sumParams, invoicePrefix);
+    const sumWhere = sumConds.length ? `WHERE ${sumConds.join(' AND ')}` : '';
+
     // Summary Aggregates
     const summaryRow = await db
       .prepare(`
@@ -163,9 +169,10 @@ router.get('/', requireAuth, async (req, res) => {
           SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_count,
           SUM(CASE WHEN sale_date::text = CURRENT_DATE::text THEN 1 ELSE 0 END) AS today_count,
           COALESCE(SUM(CASE WHEN status = 'CONFIRMED' THEN subtotal ELSE 0 END), 0) AS total_confirmed_value
-        FROM sale_report
+        FROM sale_report sr
+        ${sumWhere}
       `)
-      .get();
+      .get(...sumParams);
 
     // Every invoice type in use (with how many reports each has), for the filter's choices.
     const prefixRows = await db
