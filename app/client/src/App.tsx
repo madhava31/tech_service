@@ -127,6 +127,9 @@ export default function App() {
             <Route path="/chat-with-ai" element={<ChatWithAI />} />
             <Route path="/quotations" element={<Quotations />} />
             <Route path="/quotations/new" element={<QuotationNew />} />
+            {/* A customer PO or a PI typed in by hand, with no quotation from the ERP (stored as an order record). */}
+            <Route path="/manual-orders/new" element={<QuotationNew />} />
+            <Route path="/manual-orders/:id" element={<QuotationDetail />} />
             <Route path="/quotations/:id/edit" element={<QuotationNew />} />
             <Route path="/quotations/:id/preview" element={<QuotationPreview />} />
             <Route path="/delivery-challans" element={<DeliveryChallans />} />

@@ -1,7 +1,7 @@
 import { BoldIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, GripVerticalIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { CountUp } from '../components/ds/CountUp';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link, useLocation } from 'react-router-dom';
 import { api, Branch, Company, CompanyContact, Product, QuotationItem, QuotationTerm, SalesEngineer, Firm, type SnoStyle } from '../api';
 import { customSnoProblems, groupFlagsFromLabels, MAX_SNO_LENGTH, previewLabels } from '../lib/serialNo';
 import { ADVANCE_PRESETS, QuotationContactPayment, type NewContactDraft } from '../components/QuotationContactPayment';
@@ -120,7 +120,8 @@ export default function QuotationNew() {
   }, [isInstrument]);
   // Manual order ("Manual order" type): a PO or a PI typed in for a customer, with no quotation before it. It is saved as
   // a quotation record with its own number series (TSMO...), then a PO received or a performa invoice is created from it.
-  const [isManual, setIsManual] = useState(!isEdit && searchParams.get('type') === 'order');
+  const onManualRoute = useLocation().pathname.startsWith('/manual-orders');
+  const [isManual, setIsManual] = useState(!isEdit && (onManualRoute || searchParams.get('type') === 'order'));
   const [orderDoc, setOrderDoc] = useState<'po' | 'pi'>(searchParams.get('doc') === 'pi' ? 'pi' : 'po');
   const [orderPoNumber, setOrderPoNumber] = useState('');
   const [orderPoDate, setOrderPoDate] = useState(new Date().toISOString().slice(0, 10));
@@ -956,7 +957,7 @@ export default function QuotationNew() {
             setError(`The order ${created.number || ''} was saved, but the ${orderDoc === 'po' ? 'PO' : 'performa invoice'} could not be created: ${followUp?.message || 'please try again from the order page'}`);
           }
         }
-        navigate(`/quotations/${created.id}`);
+        navigate(isManual ? `/manual-orders/${created.id}` : `/quotations/${created.id}`);
       }
     } catch (e: any) {
       setError(e.message);
@@ -978,13 +979,17 @@ export default function QuotationNew() {
     <div className="ts-page-pad">
       <div className="ts-phead">
         <div style={{ minWidth: 0 }}>
-          <Link to={isEdit ? `/quotations/${quotationId}` : '/quotations'} className="ts-back">← {isEdit ? 'Back to quotation' : 'Quotations'}</Link>
+          {isManual && !isEdit ? (
+            <Link to={orderDoc === 'pi' ? '/performa-invoices' : '/purchase-orders'} className="ts-back">← {orderDoc === 'pi' ? 'Performa invoices' : 'Purchase orders'}</Link>
+          ) : (
+            <Link to={isEdit ? `/quotations/${quotationId}` : '/quotations'} className="ts-back">← {isEdit ? 'Back to quotation' : 'Quotations'}</Link>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <h1 style={{ margin: 0 }}>
               {isEdit
                 ? `Edit ${isInstrument ? 'instrument ' : ''}quotation`
                 : isManual
-                ? 'New manual order'
+                ? orderDoc === 'pi' ? 'New manual PI' : 'New manual PO received'
                 : copiedFrom
                 ? `Copy of ${copiedFrom}`
                 : isInstrument
@@ -1083,7 +1088,7 @@ export default function QuotationNew() {
               ? `Creating quotation ${quotationNumber}. Build a formal pricing proposal with line and overall discounts.`
               : 'Build a formal pricing proposal with line and overall discounts.'}
           </p>
-          {!isEdit && (
+          {!isEdit && !onManualRoute && (
             <div className="flex items-center gap-1.5 mt-3 p-1 bg-surface border border-line2 rounded-xl w-fit">
               <span className="text-[11px] font-semibold text-subtle px-2">Type:</span>
               <button

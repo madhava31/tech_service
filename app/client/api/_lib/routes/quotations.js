@@ -464,6 +464,9 @@ router.get('/', async (req, res) => {
 
     const whereClauses = [];
     const params = [];
+    // Manual orders (a customer PO or a PI typed in by hand, numbered TSMO...) are not quotations: they live under Purchase
+    // Orders and Performa Invoices. They still count in the funnel, sales and stock, which read the table directly.
+    whereClauses.push(`q.number !~* '^TSMO'`);
     if (!isAdmin(req)) {
       whereClauses.push(`q.created_by_user_id = ?`);
       params.push(req.user.id);
@@ -547,7 +550,7 @@ router.get('/', async (req, res) => {
     // Global stage counts aggregated in database
     const stageCounts = { All: 0, Draft: 0, Sent: 0, Negotiation: 0, Accepted: 0, 'PO received': 0, 'PI generated': 0, 'Partly invoiced': 0, Invoiced: 0, 'Partly paid': 0, Paid: 0, Rejected: 0 };
     // The stage counts follow the chosen number series (and the user's own quotations when not an admin), nothing else.
-    const countWhere = [];
+    const countWhere = [`q.number !~* '^TSMO'`];
     const countParams = [];
     if (!isAdmin(req)) { countWhere.push('q.created_by_user_id = ?'); countParams.push(req.user.id); }
     if (seriesRe) { countWhere.push('q.number ~* ?'); countParams.push(seriesRe); }

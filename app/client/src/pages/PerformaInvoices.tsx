@@ -8,6 +8,7 @@ import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName, showToast } from '../lib/savePdf';
 import { Pagination } from '../components/Pagination';
 import { ExpandableSearch } from '../components/ExpandableSearch';
+import { isManualOrderNumber, orderPath } from '../lib/manualOrder';
 
 const PAGE_SIZE = 20;
 
@@ -141,7 +142,7 @@ export default function PerformaInvoices() {
             Issued invoices and where collection currently stands.
           </p>
           <div className="flex flex-wrap gap-2 mt-3">
-            <Link to="/quotations/new?type=order&doc=pi" className="ts-btn ts-dark"><Plus className="size-4" /> Manual PI</Link>
+            <Link to="/manual-orders/new?doc=pi" className="ts-btn ts-dark"><Plus className="size-4" /> Manual PI</Link>
           </div>
         </div>
         <div className="grid grid-cols-2  rounded-[18px] shadow-card bg-surface2 overflow-hidden">
@@ -251,12 +252,12 @@ export default function PerformaInvoices() {
                     <td className="p-[11px_10px] text-fg">{pi.company_name || '—'}</td>
                     <td className="p-[11px_10px] text-subtle">
                       {(pi.po_refs || []).length > 0 ? (
-                        <Link to={`/quotations/${pi.quotation_id}`} className="text-fg hover:underline">
+                        <Link to={orderPath(pi.quotation_id, pi.quotation_number)} className="text-fg hover:underline">
                           {(pi.po_refs || []).map((p) => p.po_number).join(', ')}
                         </Link>
                       ) : (
-                        <Link to={`/quotations/${pi.quotation_id}`} className="text-subtle hover:underline" title="No PO recorded yet, so the quotation is shown">
-                          {pi.quotation_number}
+                        <Link to={orderPath(pi.quotation_id, pi.quotation_number)} className="text-subtle hover:underline" title="No PO recorded yet, so the quotation is shown">
+                          {isManualOrderNumber(pi.quotation_number) ? 'Manual PI' : pi.quotation_number}
                         </Link>
                       )}
                     </td>

@@ -6,6 +6,11 @@
  */
 export const MANUAL_ORDER_PREFIX = 'TSMO';
 
+/** The page of an order record: a manual PO/PI opens as a manual order, anything else as a quotation. */
+export function orderPath(id: number | string, number: string | null | undefined): string {
+  return isManualOrderNumber(number) ? `/manual-orders/${id}` : `/quotations/${id}`;
+}
+
 export function isManualOrderNumber(number: string | null | undefined): boolean {
   return new RegExp(`^${MANUAL_ORDER_PREFIX}`, 'i').test(String(number || '').trim());
 }

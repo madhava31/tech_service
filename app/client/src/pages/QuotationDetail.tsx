@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams, useLocation, Navigate } from 'react-router-dom';
 import { api, DeliveryChallanListRow, PerformaInvoice, PurchaseOrder, Quotation, QuotationFollowUp, QuotationPoList, QuotationRevisionList, QuotationInvoiceList, QuotationProgress } from '../api';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName, showToast } from '../lib/savePdf';
@@ -164,6 +164,7 @@ export default function QuotationDetail() {
   }, [quotationId]);
 
   const manual = isManualOrderNumber(quotation?.number);
+  const onManualRoute = useLocation().pathname.startsWith('/manual-orders');
 
   async function startNegotiation(note: string) {
     await api.quotations.setStatus(quotationId, 'negotiation', note);
@@ -300,6 +301,9 @@ It cannot be undone.`)) return;
       </div>
     );
   }
+  // A manual PO / PI opens on its own page, not as a quotation; a manual-orders link to a real quotation goes back to Quotations.
+  if (manual && !onManualRoute) return <Navigate to={`/manual-orders/${quotationId}`} replace />;
+  if (!manual && onManualRoute) return <Navigate to={`/quotations/${quotationId}`} replace />;
 
   const statusColor = STAGE_COLORS[quotation.status] || 'rgb(var(--muted))';
   // "GST per product" (migration 023): each line has its own GST %; such a quotation is never "No GST".
@@ -321,11 +325,11 @@ It cannot be undone.`)) return;
       {/* Header */}
       <div className="ts-phead">
         <div style={{ minWidth: 0 }}>
-          <Link to="/quotations" className="ts-back">← Quotations</Link>
+          <Link to={manual ? '/purchase-orders' : '/quotations'} className="ts-back">← {manual ? 'Purchase orders' : 'Quotations'}</Link>
           <div className="flex items-center gap-3 flex-wrap">
             <h1>{quotation.number}</h1>
             <span className={`ts-st ${quotationStageClass(quotationStage(quotation.status, quotation.pi_count, quotation))}`}>{quotationStatusLabel(quotation.status, quotation.pi_count, quotation)}</span>
-            {manual && <span className="ts-pill ts-up" title="A PO or PI typed in by hand, with no quotation before it">Manual order</span>}
+            {manual && <span className="ts-pill ts-up" title="A PO or PI typed in by hand, with no quotation from the ERP">Manual PO / PI</span>}
           </div>
         </div>
         <span className="ts-grow" />

@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import { fmtDay } from '../components/ds/format';
 import { useAuth } from '../auth';
 import { api, PurchaseOrder } from '../api';
+import { isManualOrderNumber, orderPath } from '../lib/manualOrder';
 import { DownloadPdfButton } from '../components/DownloadPdfButton';
 import { pdfFileName } from '../lib/savePdf';
 import { Pagination } from '../components/Pagination';
@@ -194,7 +195,7 @@ function ReceivedPos() {
             Customer POs received from quotations, and POs entered by hand.
           </p>
           <div className="flex flex-wrap gap-2 mt-3">
-            <Link to="/quotations/new?type=order&doc=po" className="ts-btn ts-dark"><Plus className="size-4" /> Manual PO</Link>
+            <Link to="/manual-orders/new?doc=po" className="ts-btn ts-dark"><Plus className="size-4" /> Manual PO</Link>
           </div>
         </div>
         <div className="grid grid-cols-2  rounded-[18px] shadow-card bg-surface2 overflow-hidden">
@@ -315,12 +316,12 @@ function ReceivedPos() {
                 return (
                   <tr key={`${po.received ? 'r' : 'o'}${po.id}`} >
                     <td className="p-[11px_10px] font-medium text-fg">
-                      {po.received ? <Link to={`/quotations/${po.quotation_id}`} className="text-fg hover:underline">{po.number}</Link> : po.number}
+                      {po.received ? <Link to={orderPath(po.quotation_id, po.quotation_number)} className="text-fg hover:underline">{po.number}</Link> : po.number}
                     </td>
                     <td className="p-[11px_10px] text-fg">{po.company_name || '—'}</td>
                     <td className="p-[11px_10px] text-subtle">
-                      <Link to={`/quotations/${po.quotation_id}`} className="text-fg hover:underline">
-                        {po.quotation_number}
+                      <Link to={orderPath(po.quotation_id, po.quotation_number)} className="text-fg hover:underline">
+                        {isManualOrderNumber(po.quotation_number) ? 'Manual PO' : po.quotation_number}
                       </Link>
                     </td>
                     <td className="p-[11px_10px] text-subtle">{po.client_po_ref || '—'}</td>

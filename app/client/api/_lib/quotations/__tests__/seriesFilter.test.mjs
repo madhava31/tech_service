@@ -80,7 +80,7 @@ describe('GET /api/quotations with series', () => {
       assert.equal(placeholders(x), x.p.length, 'placeholders match the parameters');
     }
     const st = stageQuery();
-    assert.match(st.q, /WHERE q\.number ~\* \?/);
+    assert.match(st.q, /WHERE q\.number !~\* '\^TSMO' AND q\.number ~\* \?/);
     assert.deepEqual(st.p, ['^TSQOT([^A-Za-z]|$)']);
     assert.equal(r.body.stageCounts.All, 2);
     assert.equal(r.body.total, 2);
@@ -88,8 +88,10 @@ describe('GET /api/quotations with series', () => {
 
   test('without a series nothing changes: no number filter anywhere', async () => {
     await list('');
-    assert.ok(![listQuery(), countQuery(), stageQuery()].some((x) => /number ~\*/.test(x.q)));
-    assert.doesNotMatch(stageQuery().q, /FROM quotation q WHERE/, 'no filter on the quotations themselves');
+    assert.ok(![listQuery(), countQuery(), stageQuery()].some((x) => /number ~\* \?/.test(x.q)));
+    // The only filter: manual orders (TSMO...) are not listed as quotations.
+    assert.match(stageQuery().q, /FROM quotation q WHERE q\.number !~\* '\^TSMO'\) s/);
+    assert.match(listQuery().q, /q\.number !~\* '\^TSMO'/);
   });
 
   test('a series together with other filters, and a staff user sees only their own quotations', async () => {
@@ -100,7 +102,7 @@ describe('GET /api/quotations with series', () => {
     assert.match(x.q, /q\.status = \?/);
     assert.equal(placeholders(x), x.p.length);
     const st = stageQuery();
-    assert.match(st.q, /WHERE q\.created_by_user_id = \? AND q\.number ~\* \?/);
+    assert.match(st.q, /WHERE q\.number !~\* '\^TSMO' AND q\.created_by_user_id = \? AND q\.number ~\* \?/);
     assert.deepEqual(st.p, [5, '^TSAPQOT([^A-Za-z]|$)']);
   });
 
