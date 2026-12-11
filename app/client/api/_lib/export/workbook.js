@@ -8,7 +8,7 @@ import db from '../db/index.js';
 import { buildQuotationExport, generateExcelBuffer } from '../routes/export.js';
 import { receivedDateReady, poReceivedReady } from '../quotations/poReceived.js';
 import { loadPoRefs } from '../quotations/poRefs.js';
-import { PREFIX_SQL } from '../sales/invoicePrefix.js';
+import { PREFIX_SQL, INVOICE_ORDER_SQL } from '../sales/invoicePrefix.js';
 
 export const MAX_ROWS = 20000;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -59,7 +59,7 @@ function saleReportSheet(prefix) {
              JOIN sale_report sr ON sr.id = sri.sale_report_id
              LEFT JOIN company c ON c.id = sr.company_id
             WHERE ${PREFIX_SQL} = ?${where}
-            ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, sri.id
+            ORDER BY ${INVOICE_ORDER_SQL}, sri.id
             LIMIT ${MAX_ROWS}`
         )
         .all(...params);
@@ -214,7 +214,7 @@ export const SHEETS = {
              JOIN sale_report sr ON sr.id = sri.sale_report_id
              LEFT JOIN company c ON c.id = sr.company_id
             WHERE 1=1${where}
-            ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, sri.id
+            ORDER BY ${INVOICE_ORDER_SQL}, sri.id
             LIMIT ${MAX_ROWS}`
         )
         .all(...params);

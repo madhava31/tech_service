@@ -7,7 +7,7 @@ import { poReceivedReady } from '../quotations/poReceived.js';
 import { revisionsReady } from '../quotations/negotiation.js';
 import { dayFirstDates } from '../export/excelDates.js';
 import { stageSql, isAfterPoStage } from '../quotations/stage.js';
-import { addInvoicePrefixCondition, NO_INVOICE } from '../sales/invoicePrefix.js';
+import { addInvoicePrefixCondition, NO_INVOICE, INVOICE_ORDER_SQL } from '../sales/invoicePrefix.js';
 
 const router = Router();
 
@@ -826,7 +826,7 @@ router.get('/sales/reports', async (req, res) => {
       JOIN sale_report sr ON sr.id = i.sale_report_id
       LEFT JOIN company c ON c.id = sr.company_id
       WHERE 1=1${where.sql}${Number(req.query.productId) > 0 ? ' AND i.product_id = ?' : ''}
-      ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, i.id
+      ORDER BY ${INVOICE_ORDER_SQL}, i.id
       LIMIT ?
     `).all(...where.params, ...(Number(req.query.productId) > 0 ? [Number(req.query.productId)] : []), limit);
 
