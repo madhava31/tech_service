@@ -150,6 +150,27 @@ function rangeAnd(column, { start, end }) {
   return { sql, params };
 }
 
+/**
+ * Customer POs received (quotation_po, manual orders included) in the range, by PO date, and how many of them have an
+ * invoice: one recorded on that PO, or an older invoice on the same quotation that names no PO. 0 when the table is missing.
+ */
+async function customerPoCounts(range) {
+  const r = rangeAnd('po.po_date', range);
+  try {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS c,
+                COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM quotation_invoice i WHERE i.quotation_po_id = po.id
+                                                  OR (i.quotation_id = po.quotation_id AND i.quotation_po_id IS NULL))) AS inv
+           FROM quotation_po po WHERE 1=1${r.sql}`
+      )
+      .get(...r.params);
+    return { posReceived: Number(row?.c || 0), posInvoiced: Number(row?.inv || 0) };
+  } catch {
+    return { posReceived: 0, posInvoiced: 0 };
+  }
+}
+
 router.get('/', async (req, res) => {
   try {
     const range = rangeOf(req.query);
@@ -208,6 +229,7 @@ router.get('/', async (req, res) => {
       purchaseOrders: Number((await db.prepare(`SELECT COUNT(*) c FROM purchase_order WHERE 1=1${po.sql}`).get(...po.params)).c),
       performaInvoices: Number((await db.prepare(`SELECT COUNT(*) c FROM performa_invoice WHERE 1=1${po.sql}`).get(...po.params)).c),
       rowsNeedingReview: Number((await db.prepare(`SELECT COUNT(*) c FROM sales_record WHERE needs_review = 1`).get()).c),
+      ...(await customerPoCounts(range)),
     };
 
     res.json({
