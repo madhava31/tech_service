@@ -47,6 +47,7 @@ export const NAV: NavEntry[] = [
   { kind: 'group', key: 'system', label: 'System', items: [
     { label: 'Settings', path: '/settings', desc: 'Company, branding, terms, numbering', exact: true },
     { label: 'Multi-firm and branches', path: '/settings/multi-firm', desc: 'Legal entities and print settings' },
+    { label: 'Excel link', path: '/settings/excel-link', desc: 'Keep an Excel file updated from the whole ERP' },
     { label: 'Audit log', path: '/settings/audit-log', desc: 'Stock changes, invoices, POs and more', adminOnly: true },
     { label: 'Admin', path: '/admin', desc: 'Users, backups and system rules', adminOnly: true },
   ] },

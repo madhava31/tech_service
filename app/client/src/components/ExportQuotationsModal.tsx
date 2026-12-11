@@ -59,14 +59,15 @@ function ColumnPicker({ cols, picked, setPicked }: { cols: Col[]; picked: Set<st
  *   The link has its own columns. With migration 026 they are saved with the link and can be changed later
  *   (Edit columns); Excel shows the new columns on its next refresh. Without it they are written into the link.
  */
-export function ExportQuotationsModal({ status, onClose }: { status?: string; onClose: () => void }) {
+/** `embedded`: shown as a page (System → Excel link): no dialog frame, only the Live link part. */
+export function ExportQuotationsModal({ status, onClose = () => {}, embedded = false }: { status?: string; onClose?: () => void; embedded?: boolean }) {
   const [cols, setCols] = useState<Col[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [poAvailable, setPoAvailable] = useState(false);
   const [error, setError] = useState('');
 
   // live link
-  const [tab, setTab] = useState<'download' | 'live'>('download');
+  const [tab, setTab] = useState<'download' | 'live'>(embedded ? 'live' : 'download');
   const [keys, setKeys] = useState<ExportKey[] | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState(false);
   const [maxActive, setMaxActive] = useState(5);
@@ -225,8 +226,9 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
   const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Export to Excel">
-      <div className="ts-modal max-w-lg w-full flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
+    <div className={embedded ? '' : 'fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 backdrop-blur-[2px]'} {...(embedded ? {} : { role: 'dialog', 'aria-modal': true, 'aria-label': 'Export to Excel' })}>
+      <div className={embedded ? 'ts-card ts-white flex flex-col gap-4 max-w-3xl' : 'ts-modal max-w-lg w-full flex flex-col gap-4 max-h-[92vh] overflow-y-auto'}>
+        {!embedded && (
         <div className="flex justify-between items-start gap-3">
           <div>
             <h3 className="m-0 text-[15px] font-medium text-fg">Export to Excel</h3>
@@ -234,11 +236,14 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
           </div>
           <button type="button" className="ts-btn ts-ghost ts-xs !px-2.5" aria-label="Close" onClick={onClose}>×</button>
         </div>
+        )}
 
+        {!embedded && (
         <div className="flex gap-2">
           <button type="button" className={`ts-btn ts-xs ${tab === 'download' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setTab('download')}>Download</button>
           <button type="button" className={`ts-btn ts-xs ${tab === 'live' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setTab('live')}>Live link (auto-updating)</button>
         </div>
+        )}
 
         {!cols && !error && <small className="ts-hint">Loading columns…</small>}
         {cols && tab === 'download' && (
@@ -299,7 +304,7 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
 
                 {!newKey && !editing && (
                   <div className="rounded-lg border border-line2 bg-surface2 p-3 text-[12.5px]">
-                    <b>New: the whole ERP in one Excel file.</b> Quotations, PO Received, Invoices, Performa Invoices, Sale Reports, Stock and more, one sheet each, refreshed together. To get it, create a link below with <b>Create my live link</b>: the next screen shows your quotations link and, under it, <b>Whole ERP in one Excel file</b> with a tick box for each sheet and a <b>Copy workbook link</b> button. A link made earlier cannot show its address again, so create a new one.
+                    <b>The whole ERP in one Excel file.</b> Quotations, PO Received, Invoices, Performa Invoices, Sale Reports, Stock and more, one sheet each, refreshed together. To get it, create a link below with <b>Create my live link</b>: the next screen shows your quotations link and, under it, <b>Whole ERP in one Excel file</b> with a tick box for each sheet and a <b>Copy workbook link</b> button. A link made earlier cannot show its address again, so create a new one.
                   </div>
                 )}
 
@@ -394,10 +399,12 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
 
         {error && <div className="ts-warnbox" role="alert"><span>{error}</span></div>}
 
+        {!embedded && (
         <div className="flex justify-end gap-2">
           <button type="button" className="ts-btn ts-ghost" onClick={onClose}>{tab === 'download' ? 'Cancel' : 'Close'}</button>
           {tab === 'download' && <button type="button" className="ts-btn ts-dark" onClick={download} disabled={!cols || picked.size === 0}>Download Excel</button>}
         </div>
+        )}
       </div>
     </div>
   );
