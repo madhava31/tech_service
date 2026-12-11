@@ -92,6 +92,15 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     return 3;
   };
 
+  // Every word typed must appear somewhere in the row ("aluminium pans 50" finds "ALUMINIUM PANS PK/50"), in any of the columns.
+  const allWords = (cols) => {
+    const words = targetTokens.slice(0, 6);
+    if (words.length < 2) return { sql: 'FALSE', params: [] };
+    return { sql: `(${words.map(() => `(${cols.map((c) => `${c} ILIKE ?`).join(' OR ')})`).join(' AND ')})`, params: words.flatMap((w) => cols.map(() => likeOf(w))) };
+  };
+  const prodWords = allWords(['p.part_no', 'p.description', "COALESCE(p.make, '')"]);
+  const coWords = allWords(['c.name', "COALESCE(c.address, '')", "COALESCE(c.state, '')", "COALESCE(c.contact_person, '')"]);
+
   const lists = await Promise.all([
     searchEntity('products', `
       SELECT p.id, p.part_no, p.description, p.default_price,
@@ -99,9 +108,10 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
              COALESCE(SUM(s.reserved_quantity), 0) AS total_reserved,
              COALESCE(SUM(s.incoming_quantity), 0) AS total_incoming
       FROM product p LEFT JOIN inventory_stock s ON s.product_id = p.id
-      WHERE p.part_no ILIKE ? OR p.part_no ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ?
-      GROUP BY p.id LIMIT 15`,
-    [rawLike, targetLike, rawLike, targetLike, firstTokenLike],
+      WHERE p.part_no ILIKE ? OR p.part_no ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR COALESCE(p.make, '') ILIKE ?
+         OR ${prodWords.sql}
+      GROUP BY p.id ORDER BY (p.part_no ILIKE ?) DESC, p.part_no LIMIT 20`,
+    [rawLike, targetLike, rawLike, targetLike, firstTokenLike, targetLike, ...prodWords.params, rawLike],
     (p) => {
       const desc = (p.description || '').toLowerCase();
       const part = (p.part_no || '').toLowerCase();
@@ -129,9 +139,9 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
       SELECT c.id, c.name, c.state, c.gstin, c.contact_person, c.phone
       FROM company c
       WHERE c.name ILIKE ? OR c.name ILIKE ? OR c.address ILIKE ? OR c.state ILIKE ? OR c.email ILIKE ?
-         OR c.phone ILIKE ? OR c.gstin ILIKE ? OR c.contact_person ILIKE ?
+         OR c.phone ILIKE ? OR c.gstin ILIKE ? OR c.contact_person ILIKE ? OR ${coWords.sql}
       LIMIT 15`,
-    [rawLike, targetLike, targetLike, targetLike, targetLike, targetLike, targetLike, targetLike],
+    [rawLike, targetLike, targetLike, targetLike, targetLike, targetLike, targetLike, targetLike, ...coWords.params],
     (c) => {
       const name = (c.name || '').toLowerCase();
       let score = 3;
@@ -156,8 +166,9 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
       FROM quotation q JOIN company c ON c.id = q.company_id
       LEFT JOIN sales_engineer e ON e.id = q.sales_engineer_id
       WHERE q.number ILIKE ? OR q.number ILIKE ? OR c.name ILIKE ? OR c.name ILIKE ? OR e.name ILIKE ?
+         OR EXISTS (SELECT 1 FROM quotation_item qi WHERE qi.quotation_id = q.id AND (qi.part_no ILIKE ? OR qi.description ILIKE ?))
       ORDER BY q.id DESC LIMIT 15`,
-    [rawLike, targetLike, rawLike, targetLike, rawLike],
+    [rawLike, targetLike, rawLike, targetLike, rawLike, targetLike, targetLike],
     (q) => {
       const number = (q.number || '').toLowerCase();
       let score = 3;
@@ -303,6 +314,27 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
       score: numberScore([d.number, d.work_order_no, d.invoice_no], d.customer_name),
     })),
 
+    // A serial number (Mettler instruments): where the unit is, and which invoice sent it.
+    searchEntity('serial numbers', `
+      SELECT z.id, z.serial_number, to_char(z.inward_date, 'DD-MM-YYYY') AS inward, to_char(z.outward_date, 'DD-MM-YYYY') AS outward,
+             p.part_no, p.description, i.invoice_number
+      FROM stock_serial z JOIN product p ON p.id = z.product_id LEFT JOIN quotation_invoice i ON i.id = z.invoice_id
+      WHERE z.serial_number ILIKE ? OR z.serial_number ILIKE ?
+      ORDER BY z.id DESC LIMIT 10`,
+    [rawLike, targetLike],
+    (z) => {
+      const sn = (z.serial_number || '').toLowerCase();
+      return {
+        type: 'SERIAL_NUMBER',
+        id: z.id,
+        title: z.serial_number,
+        subtitle: `Serial number • ${z.part_no} ${z.description || ''}`.trim() + (z.outward ? ` • Sent ${z.outward}${z.invoice_number ? ` (Inv ${z.invoice_number})` : ''}` : ` • In stock since ${z.inward}`),
+        metadata: { part_no: z.part_no, in_stock: !z.outward },
+        route: `/inventory/serial-numbers?q=${encodeURIComponent(z.serial_number)}`,
+        score: isExact(sn, clean, rawLow, targetClean) ? 10 : sn.includes(targetClean) ? 8 : 3,
+      };
+    }),
+
     searchEntity('stock receipts', `
       SELECT r.id, r.receipt_number, r.source_reference, r.status, r.created_at, w.name AS warehouse
       FROM stock_receipt r LEFT JOIN warehouse w ON w.id = r.warehouse_id
@@ -380,7 +412,14 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     })),
   ]);
 
-  const results = lists.flat().sort((a, b) => b.score - a.score);
+  // Every product is shown both ways: its stock page and its product page, so "stock" and "product" searches find the same thing.
+  const flat = lists.flat();
+  const twins = flat
+    .filter((r) => r.type === 'PRODUCT' || r.type === 'PRODUCT_STOCK')
+    .map((r) => (r.type === 'PRODUCT'
+      ? { ...r, type: 'PRODUCT_STOCK', route: `/inventory/stock/${r.id}`, score: r.score - 0.5 }
+      : { ...r, type: 'PRODUCT', route: `/products/${r.id}/intelligence`, score: r.score - 0.5 }));
+  const results = [...flat, ...twins].sort((a, b) => b.score - a.score);
   const bestMatch = results.length > 0 && results[0].score >= 8 ? results[0] : null;
   const isExactMatch = Boolean(bestMatch && (bestMatch.score >= 9 || String(bestMatch.title).toLowerCase() === clean));
   const top5 = (type) => results.filter((r) => r.type === type).slice(0, 5);
@@ -398,6 +437,7 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
     DELIVERY_CHALLANS: top5('DELIVERY_CHALLAN'),
     SENT_POS: top5('SENT_PO'),
     STOCK_RECEIPTS: top5('STOCK_RECEIPT'),
+    SERIAL_NUMBERS: top5('SERIAL_NUMBER'),
     FOLLOW_UPS: top5('FOLLOW_UP'),
     SALES_ENGINEERS: top5('SALES_ENGINEER'),
     WAREHOUSES: top5('WAREHOUSE'),

@@ -177,6 +177,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         return '🚚';
       case 'STOCK_RECEIPT':
         return '📦';
+      case 'SERIAL_NUMBER':
+        return '🔢';
       default:
         return '🔍';
     }
@@ -216,6 +218,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         return '📤 POs SENT TO SUPPLIERS';
       case 'STOCK_RECEIPTS':
         return '📦 STOCK INWARD';
+      case 'SERIAL_NUMBERS':
+        return '🔢 SERIAL NUMBERS';
       default:
         return groupKey;
     }
@@ -238,7 +242,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
             ref={inputRef}
             type="text"
             className="w-full bg-transparent text-fg placeholder-subtle outline-none text-sm sm:text-base font-medium"
-            placeholder="Search anything (e.g. 2ml, 2ml stock, QTN/2627/0001, AIC, PO/2627/0001)..."
+            placeholder="Search anything: part number, product, serial number, company, quotation, PO, invoice, stock..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

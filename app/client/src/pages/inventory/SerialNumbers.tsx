@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { DownloadLink } from '../../components/DownloadLink';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, type SerialUnit } from '../../api';
 
 type Status = '' | 'in_stock' | 'sent';
@@ -14,9 +14,12 @@ const fmtDay = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDate
  */
 export default function SerialNumbers() {
   const [status, setStatus] = useState<Status>('');
-  const [search, setSearch] = useState('');
-  const [q, setQ] = useState('');
-  const [make, setMake] = useState('Mettler Toledo');
+  // Opened from the global search with ?q=<serial>: search all makes for it.
+  const [urlParams] = useSearchParams();
+  const fromSearch = urlParams.get('q') || '';
+  const [search, setSearch] = useState(fromSearch);
+  const [q, setQ] = useState(fromSearch);
+  const [make, setMake] = useState(fromSearch ? '' : 'Mettler Toledo');
   const [makes, setMakes] = useState<string[]>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
