@@ -616,7 +616,7 @@ It cannot be undone.`)) return;
               <div key={p.id} className="rounded-lg border border-line2 bg-surface px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <b className="text-fg">PO {p.po_number}</b>
-                  <span className="text-[12.5px] text-subtle">{fmtDay(p.po_date)}</span>
+                  <span className="text-[12.5px] text-subtle">{fmtDay(p.po_date)}{p.received_date ? ` · received ${fmtDay(p.received_date)}` : ''}</span>
                   <span className="ts-pill ts-up">{p.ordered_items === poList.quoted_items ? 'All items' : `${p.ordered_items} of ${poList.quoted_items} items`}</span>
                   <span className="ts-grow" />
                   <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setEditPoId(p.id)} title="The customer reuses this PO for a new order: add items or quantity to it, then invoice again">

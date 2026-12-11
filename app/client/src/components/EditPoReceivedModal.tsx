@@ -13,6 +13,7 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
   const [items, setItems] = useState<QuotationItem[]>([]);
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState('');
+  const [receivedDate, setReceivedDate] = useState('');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState<{ id: number; checked: boolean; qty: string }[]>([]);
   const [serialOpts, setSerialOpts] = useState<PoSerialOptions | null>(null);
@@ -34,6 +35,7 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
         setItems(lines);
         setPoNumber(po.po_number);
         setPoDate(String(po.po_date || '').slice(0, 10));
+        setReceivedDate(String(po.received_date || '').slice(0, 10));
         setNotes(po.notes || '');
         setSerials(Object.fromEntries(po.items.map((x) => [x.quotation_item_id, (x.serials || []).map((s) => s.serial_number)])));
         api.quotations.poReceived.serialOptions(quotationId, poId).then(setSerialOpts).catch(() => setSerialOpts(null));
@@ -69,6 +71,7 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
       await api.quotations.poReceived.update(quotationId, poId, {
         po_number: poNumber.trim(),
         po_date: poDate || undefined,
+        received_date: receivedDate || undefined,
         notes: notes.trim() || undefined,
         items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty), ...(optsOf(r.id) ? { serials: serials[r.id] || [] } : {}) })),
       });
@@ -105,6 +108,10 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
               <div className="ts-fld">
                 <label htmlFor="epo-date">PO date</label>
                 <input id="epo-date" type="date" className="ts-fi" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
+              </div>
+              <div className="ts-fld">
+                <label htmlFor="epo-received">Received date</label>
+                <input id="epo-received" type="date" className="ts-fi" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} />
               </div>
             </div>
             <div>

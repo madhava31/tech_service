@@ -22,6 +22,14 @@ export async function poReceivedReady() {
   return ready;
 }
 
+let receivedReady = false;
+/** True once migration 032 (quotation_po.received_date) is applied (only a positive answer is cached). */
+export async function receivedDateReady() {
+  if (receivedReady) return true;
+  receivedReady = (await missingColumns({ quotation_po: ['received_date'] })).length === 0;
+  return receivedReady;
+}
+
 export class PoRequestError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -56,6 +64,16 @@ export function parsePoRequest(body, validItemIds, today = new Date().toISOStrin
     poDate = d;
   }
 
+  // The date the PO was received (optional; it can differ from the date on the PO).
+  let receivedDate = null;
+  if (body.received_date !== undefined && body.received_date !== null && body.received_date !== '') {
+    const d = String(body.received_date).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)) || new Date(d).toISOString().slice(0, 10) !== d) {
+      throw new PoRequestError('Enter a valid received date');
+    }
+    receivedDate = d;
+  }
+
   let notes = null;
   if (body.notes !== undefined && body.notes !== null && body.notes !== '') {
     if (typeof body.notes !== 'string') throw new PoRequestError('Invalid notes');
@@ -78,7 +96,7 @@ export function parsePoRequest(body, validItemIds, today = new Date().toISOStrin
     const serials = Array.isArray(it?.serials) || typeof it?.serials === 'string' ? it.serials : undefined;
     return { quotation_item_id: id, qty, ...(serials !== undefined ? { serials } : {}) };
   });
-  return { po_number: poNumber, po_date: poDate, notes, items };
+  return { po_number: poNumber, po_date: poDate, received_date: receivedDate, notes, items };
 }
 
 const isId = (v) => /^\d{1,9}$/.test(String(v)) && Number(v) > 0;
@@ -91,7 +109,7 @@ export async function listPos(req, res) {
     if (!(await db.prepare(`SELECT id FROM quotation WHERE id = ?`).get(id))) return res.status(404).json({ error: 'Quotation not found' });
     const pos = await db
       .prepare(
-        `SELECT po.id, po.po_number, po.po_date, po.notes, po.created_at, u.username AS created_by_username
+        `SELECT po.id, po.po_number, po.po_date, ${(await receivedDateReady()) ? 'po.received_date' : 'NULL AS received_date'}, po.notes, po.created_at, u.username AS created_by_username
          FROM quotation_po po LEFT JOIN app_user u ON u.id = po.created_by_user_id
          WHERE po.quotation_id = ? ORDER BY po.created_at, po.id`
       )
@@ -149,6 +167,9 @@ export async function createPo(req, res) {
           .prepare(`INSERT INTO quotation_po (quotation_id, po_number, po_date, notes, created_by_user_id) VALUES (?, ?, ?, ?, ?) RETURNING id`)
           .run(id, parsed.po_number, parsed.po_date, parsed.notes, req.user?.id ?? null);
         const newId = info.lastInsertRowid;
+        if (parsed.received_date && (await receivedDateReady())) {
+          await db.prepare(`UPDATE quotation_po SET received_date = ? WHERE id = ?`).run(parsed.received_date, newId);
+        }
         const insertItem = db.prepare(`INSERT INTO quotation_po_item (quotation_po_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(newId, it.quotation_item_id, it.qty);
         if (withSerials && (await poSerialsReady())) await saveHolds(newId, parsed.items, lines);
@@ -232,7 +253,11 @@ export async function updatePo(req, res) {
 
     try {
       await db.transaction(async () => {
-        await db.prepare(`UPDATE quotation_po SET po_number = ?, po_date = ?, notes = ? WHERE id = ?`).run(parsed.po_number, parsed.po_date, parsed.notes, poId);
+        if (await receivedDateReady()) {
+          await db.prepare(`UPDATE quotation_po SET po_number = ?, po_date = ?, notes = ?, received_date = ? WHERE id = ?`).run(parsed.po_number, parsed.po_date, parsed.notes, parsed.received_date, poId);
+        } else {
+          await db.prepare(`UPDATE quotation_po SET po_number = ?, po_date = ?, notes = ? WHERE id = ?`).run(parsed.po_number, parsed.po_date, parsed.notes, poId);
+        }
         await db.prepare(`DELETE FROM quotation_po_item WHERE quotation_po_id = ?`).run(poId);
         const insertItem = db.prepare(`INSERT INTO quotation_po_item (quotation_po_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(poId, it.quotation_item_id, it.qty);

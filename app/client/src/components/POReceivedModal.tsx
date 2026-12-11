@@ -40,6 +40,7 @@ export function POReceivedModal({
   const today = new Date().toISOString().slice(0, 10);
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState(today);
+  const [receivedDate, setReceivedDate] = useState(today);
   const [notes, setNotes] = useState('');
   // The list starts one of three ways: as quoted, the quantity still left to order, or the same as the last PO.
   type Mode = 'quoted' | 'remaining' | 'last';
@@ -116,6 +117,7 @@ export function POReceivedModal({
       await api.quotations.poReceived.create(quotationId, {
         po_number: poNumber.trim(),
         po_date: poDate || undefined,
+        received_date: receivedDate || undefined,
         notes: notes.trim() || undefined,
         items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty), ...(optsOf(r.id) ? { serials: serials[r.id] || [] } : {}) })),
       });
@@ -170,6 +172,10 @@ export function POReceivedModal({
           <div className="ts-fld">
             <label htmlFor="po-date">PO date</label>
             <input id="po-date" type="date" className="ts-fi" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
+          </div>
+          <div className="ts-fld">
+            <label htmlFor="po-received">Received date</label>
+            <input id="po-received" type="date" className="ts-fi" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} />
           </div>
         </div>
 

@@ -30,6 +30,7 @@ export default function ManualOrderNew() {
   const [companyId, setCompanyId] = useState('');
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState(today());
+  const [receivedDate, setReceivedDate] = useState(today());
   const [engineerId, setEngineerId] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
@@ -130,6 +131,7 @@ export default function ManualOrderNew() {
           await api.quotations.poReceived.create(created.id, {
             po_number: poNumber.trim(),
             po_date: poDate,
+            received_date: receivedDate || undefined,
             items: (full.items || []).filter((it) => it.id !== undefined).map((it) => ({ quotation_item_id: it.id as number, qty: Number(it.qty) })),
           });
         } else {
@@ -185,6 +187,12 @@ export default function ManualOrderNew() {
             <label htmlFor="mo-date">{doc === 'po' ? 'PO date' : 'Date'}</label>
             <input id="mo-date" type="date" className="ts-fi" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
           </div>
+          {doc === 'po' && (
+            <div className="ts-fld">
+              <label htmlFor="mo-received">Received date</label>
+              <input id="mo-received" type="date" className="ts-fi" value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} />
+            </div>
+          )}
         </div>
       </section>
 
