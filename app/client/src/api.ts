@@ -973,6 +973,8 @@ export interface PurchaseOrder {
   client_po_ref: string | null;
   status: string;
   total?: number;
+  /** PO received: the date it was received (migration 032), when entered. */
+  received_date?: string | null;
 }
 
 export type SentPoTaxType = 'NONE' | 'GST' | 'IGST' | 'EXEMPT';
@@ -1055,7 +1057,7 @@ export interface PerformaInvoice {
   status: string;
   total?: number;
   /** The customer's PO number(s) and date(s) this PI is raised against. */
-  po_refs?: { po_number: string; po_date: string | null }[];
+  po_refs?: { po_number: string; po_date: string | null; received_date?: string | null }[];
   /** True when the PI has its own edited customer and items (migration 029) instead of its quotation's. */
   edited?: boolean;
 }

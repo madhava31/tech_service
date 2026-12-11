@@ -34,6 +34,10 @@ describe('piReferenceLines: the PI is raised against the PO, not the quotation',
     const lines = piReferenceLines([{ po_number: 'A', po_date: '2026-11-19' }, { po_number: 'B', po_date: '2026-11-21' }], 'Q', fmt);
     assert.deepEqual(lines, ['Against PO No. : A, B', 'PO Date : 19-11-2026, 21-11-2026']);
   });
+  test('the received date is printed when entered on a PO, with a dash for one without', () => {
+    const lines = piReferenceLines([{ po_number: 'A', po_date: '2026-11-19', received_date: '2026-11-22' }, { po_number: 'B', po_date: '2026-11-21' }], 'Q', fmt);
+    assert.deepEqual(lines, ['Against PO No. : A, B', 'PO Date : 19-11-2026, 21-11-2026', 'PO Received : 22-11-2026, —']);
+  });
   test('a PO without a date shows a dash', () => {
     assert.deepEqual(piReferenceLines([{ po_number: 'A', po_date: null }], 'Q', fmt), ['Against PO No. : A', 'PO Date : —']);
   });

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import db from '../db/index.js';
-import { poReceivedReady } from '../quotations/poReceived.js';
+import { poReceivedReady, receivedDateReady } from '../quotations/poReceived.js';
 import { lineGstReady } from '../quotations/lineGst.js';
 import { nextNumber } from '../db/numbering.js';
 import { streamPurchaseOrderPdf } from '../pdf/documents.js';
@@ -55,7 +55,7 @@ router.get('/received', async (req, res) => {
            WHERE pi.quotation_po_id = p.id) * (1 + COALESCE(q.tax_percent, 0) / 100.0)`;
     const rows = await db
       .prepare(
-        `SELECT p.id, p.po_number AS number, p.po_date AS date, p.po_number AS client_po_ref, 'Received' AS status,
+        `SELECT p.id, p.po_number AS number, p.po_date AS date, ${(await receivedDateReady()) ? 'p.received_date' : 'NULL AS received_date'}, p.po_number AS client_po_ref, 'Received' AS status,
                 q.id AS quotation_id, q.company_id, q.number AS quotation_number, c.name AS company_name,
                 ${value} AS total
            FROM quotation_po p

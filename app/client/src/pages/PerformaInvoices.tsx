@@ -233,6 +233,9 @@ export default function PerformaInvoices() {
                   PO date
                 </th>
                 <th>
+                  PO received
+                </th>
+                <th>
                   Issued
                 </th>
                 <th className="ts-r">
@@ -263,6 +266,9 @@ export default function PerformaInvoices() {
                     </td>
                     <td className="p-[11px_10px] text-subtle">
                       {(pi.po_refs || []).length > 0 ? (pi.po_refs || []).map((p) => (p.po_date ? fmtDay(p.po_date) : '—')).join(', ') : '—'}
+                    </td>
+                    <td className="p-[11px_10px] text-subtle">
+                      {(pi.po_refs || []).some((p) => p.received_date) ? (pi.po_refs || []).map((p) => (p.received_date ? fmtDay(p.received_date) : '—')).join(', ') : '—'}
                     </td>
                     <td className="p-[11px_10px] text-subtle">{fmtDay(pi.date)}</td>
                     <td className="p-[11px_10px] text-right">
@@ -304,7 +310,7 @@ export default function PerformaInvoices() {
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="ts-empty">
+                  <td colSpan={8} className="ts-empty">
                     No performa invoices found.
                   </td>
                 </tr>

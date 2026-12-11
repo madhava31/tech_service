@@ -302,6 +302,9 @@ function ReceivedPos() {
                 <th>
                   Raised
                 </th>
+                <th>
+                  Received
+                </th>
                 <th className="ts-r">
                   Status
                 </th>
@@ -326,6 +329,7 @@ function ReceivedPos() {
                     </td>
                     <td className="p-[11px_10px] text-subtle">{po.client_po_ref || '—'}</td>
                     <td className="p-[11px_10px] text-subtle">{fmtDay(po.date)}</td>
+                    <td className="p-[11px_10px] text-subtle">{po.received_date ? fmtDay(po.received_date) : '—'}</td>
                     <td className="p-[11px_10px] text-right">
                       <span className={`ts-st ts-${String(po.status).toLowerCase().replace(/\s+/g, '_')}`}>{po.status}</span>
                     </td>
@@ -359,7 +363,7 @@ function ReceivedPos() {
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="ts-empty">
+                  <td colSpan={8} className="ts-empty">
                     No purchase orders found.
                   </td>
                 </tr>
