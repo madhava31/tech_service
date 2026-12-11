@@ -4,7 +4,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.DATABASE_URL = 'postgres://nobody:nobody@127.0.0.1:1/none';
-const { SHEETS, SHEET_KEYS, sheetsFor, buildWorkbook } = await import('../workbook.js');
+const { SHEETS, SHEET_KEYS, sheetsFor, sheetDef, buildWorkbook } = await import('../workbook.js');
 const { default: express } = await import('express');
 const { generateKey, hashKey, createFailLimiter, createFeedHandler } = await import('../liveExport.js');
 
@@ -20,6 +20,14 @@ describe('sheetsFor', () => {
     assert.deepEqual(sheetsFor({ isAdmin: true, asked: 'stock, invoices ,nope' }), ['invoices', 'stock']);
     assert.deepEqual(sheetsFor({ isAdmin: false, asked: 'sale_reports,payments,stock' }), ['stock']);
     assert.deepEqual(sheetsFor({ isAdmin: true, asked: '' }), SHEET_KEYS);
+  });
+  test('TS and PE have their own sale report sheet; another invoice type is added by asking for it (admins only)', () => {
+    assert.ok(SHEET_KEYS.includes('sale_reports_ts') && SHEET_KEYS.includes('sale_reports_pe'));
+    assert.deepEqual(sheetsFor({ isAdmin: true, asked: 'sale_reports_pe,sale_reports_mt,stock' }), ['stock', 'sale_reports_pe', 'sale_reports_mt']);
+    assert.deepEqual(sheetsFor({ isAdmin: false, asked: 'sale_reports_ts,sale_reports_mt,stock' }), ['stock']);
+    assert.deepEqual(sheetsFor({ isAdmin: true, asked: 'sale_reports_;drop,sale_reports_TOOLONGPREFIXX' }), []);
+    assert.equal(sheetDef('sale_reports_mt').name, 'MT Sale Report');
+    assert.equal(sheetDef('nope'), null);
   });
   test('every sheet has a valid Excel tab name (31 characters at most, no forbidden characters)', () => {
     for (const k of SHEET_KEYS) {

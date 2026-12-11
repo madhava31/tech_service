@@ -8,6 +8,7 @@ import db from '../db/index.js';
 import { buildQuotationExport, generateExcelBuffer } from '../routes/export.js';
 import { receivedDateReady, poReceivedReady } from '../quotations/poReceived.js';
 import { loadPoRefs } from '../quotations/poRefs.js';
+import { PREFIX_SQL } from '../sales/invoicePrefix.js';
 
 export const MAX_ROWS = 20000;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -30,6 +31,46 @@ function own(ctx, params) {
   if (ctx.isAdmin) return '';
   params.push(ctx.userId);
   return ' AND q.created_by_user_id = ?';
+}
+
+/**
+ * One sale report sheet per invoice type (the letters the invoice number starts with: TS, PE, ...), one row per item, in the
+ * order of the sales register: State, Date, Invoice No, Company Name, PO No, Part No, Description, HSN/SAC, Qty, Price, Total Amount.
+ */
+function saleReportSheet(prefix) {
+  return {
+    name: `${prefix} Sale Report`,
+    admin: true,
+    async build(ctx) {
+      const params = [prefix];
+      const where = between('sr.sale_date', ctx, params);
+      const data = await db
+        .prepare(
+          `SELECT COALESCE(NULLIF(BTRIM(c.state), ''), '') AS state, ${dmy('sr.sale_date')} AS sale_date, sr.invoice_number,
+                  COALESCE(c.name, sr.company_name_snapshot, 'Direct Customer') AS customer,
+                  COALESCE(
+                    (SELECT p.po_number FROM quotation_po p WHERE p.id = sr.source_po_id AND p.quotation_id = sr.source_quotation_id),
+                    (SELECT string_agg(p.po_number, ', ' ORDER BY p.po_date, p.id) FROM quotation_po p WHERE p.quotation_id = sr.source_quotation_id),
+                    NULLIF(BTRIM(regexp_replace(COALESCE(sr.source_reference, ''), '^PO_RECEIVED\\s*#{0,1}\\s*', '', 'i')), '')
+                  ) AS po_number,
+                  sri.part_number_snapshot AS part_no, sri.description_snapshot AS description, COALESCE(sri.hsn_code_snapshot, '') AS hsn,
+                  sri.quantity::float8 AS qty, sri.unit_price::float8 AS price, sri.total_price::float8 AS total
+             FROM sale_report_item sri
+             JOIN sale_report sr ON sr.id = sri.sale_report_id
+             LEFT JOIN company c ON c.id = sr.company_id
+            WHERE ${PREFIX_SQL} = ?${where}
+            ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, sri.id
+            LIMIT ${MAX_ROWS}`
+        )
+        .all(...params);
+      return {
+        columns: [text('STATE', 'state', 18), text('DATE', 'sale_date', 13), text('INVOICE NO', 'invoice_number', 18), text('COMPANY NAME', 'customer', 30),
+          text('PO NO', 'po_number', 20), text('PART NO', 'part_no', 18), text('Description', 'description', 40), text('HSN/SAC', 'hsn', 12),
+          qty('QTY', 'qty', 8), money('PRICE', 'price', 14), money('TOTAL AMOUNT', 'total', 16)],
+        data,
+      };
+    },
+  };
 }
 
 // ---------- the sheets: { name (the Excel tab), admin (only admins), build(ctx) -> { columns, data } } ----------
@@ -351,12 +392,29 @@ export const SHEETS = {
   },
 };
 
+// TS and PE always have their own sale report sheet. Any other invoice type (another company's reports, e.g. MT) is added by
+// asking for `sale_reports_mt` in the link: the Excel link page lists every type found in the sale reports.
+SHEETS.sale_reports_ts = saleReportSheet('TS');
+SHEETS.sale_reports_pe = saleReportSheet('PE');
+
 export const SHEET_KEYS = Object.keys(SHEETS);
+
+const EXTRA_SALE_SHEET = /^sale_reports_([a-z]{1,10})$/;
+/** The sheet a key stands for: a fixed one, or a sale report sheet for another invoice type. */
+export function sheetDef(key) {
+  if (SHEETS[key]) return SHEETS[key];
+  const m = EXTRA_SALE_SHEET.exec(key);
+  return m ? saleReportSheet(m[1].toUpperCase()) : null;
+}
 
 /** The sheets this user may have, in workbook order, narrowed to the ones asked for (`sheets=a,b`; none = all). */
 export function sheetsFor({ isAdmin, asked }) {
-  const want = typeof asked === 'string' && asked.trim() ? new Set(asked.split(',').map((s) => s.trim())) : null;
-  return SHEET_KEYS.filter((k) => (isAdmin || !SHEETS[k].admin) && (!want || want.has(k)));
+  const list = typeof asked === 'string' && asked.trim() ? asked.split(',').map((s) => s.trim()) : null;
+  const want = list ? new Set(list) : null;
+  const fixed = SHEET_KEYS.filter((k) => (isAdmin || !SHEETS[k].admin) && (!want || want.has(k)));
+  // Sale report sheets of other invoice types (admin only), in the order asked.
+  const extra = isAdmin && list ? [...new Set(list)].filter((k) => !SHEETS[k] && EXTRA_SALE_SHEET.test(k)) : [];
+  return [...fixed, ...extra];
 }
 
 const cache = new Map(); // short cache so several refreshes in a minute do not rebuild the workbook each time
@@ -382,14 +440,14 @@ export async function buildWorkbook(query = {}, scope = {}) {
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
 
-  const built = await Promise.all(keys.map(async (k) => ({ k, ...(await SHEETS[k].build(ctx)) })));
+  const built = await Promise.all(keys.map(async (k) => ({ k, ...(await sheetDef(k).build(ctx)) })));
   const [first, ...rest] = built;
   const buffer = await generateExcelBuffer({
-    title: `TECHNICON SERVICES — ${SHEETS[first.k].name.toUpperCase()}`,
-    sheetName: SHEETS[first.k].name,
+    title: `TECHNICON SERVICES — ${sheetDef(first.k).name.toUpperCase()}`,
+    sheetName: sheetDef(first.k).name,
     columns: first.columns,
     data: first.data,
-    extraSheets: rest.map((b) => ({ sheetName: SHEETS[b.k].name, title: `TECHNICON SERVICES — ${SHEETS[b.k].name.toUpperCase()}`, columns: b.columns, data: b.data })),
+    extraSheets: rest.map((b) => ({ sheetName: sheetDef(b.k).name, title: `TECHNICON SERVICES — ${sheetDef(b.k).name.toUpperCase()}`, columns: b.columns, data: b.data })),
     clean: true,
   });
   const value = { buffer, filename: `TECHNICON_ERP_${new Date().toISOString().slice(0, 10)}.xlsx` };

@@ -9,7 +9,9 @@ const WORKBOOK_SHEETS: { key: string; label: string; admin?: boolean }[] = [
   { key: 'po_received', label: 'PO Received' },
   { key: 'invoices', label: 'Invoices' },
   { key: 'performa_invoices', label: 'Performa Invoices' },
-  { key: 'sale_reports', label: 'Sale Reports', admin: true },
+  { key: 'sale_reports', label: 'Sale Reports (all)', admin: true },
+  { key: 'sale_reports_ts', label: 'TS Sale Report', admin: true },
+  { key: 'sale_reports_pe', label: 'PE Sale Report', admin: true },
   { key: 'stock', label: 'Stock' },
   { key: 'payments', label: 'Payments', admin: true },
   { key: 'stock_movements', label: 'Stock Movements', admin: true },
@@ -81,8 +83,18 @@ export function ExportQuotationsModal({ status, onClose = () => {}, embedded = f
   const [savingColumns, setSavingColumns] = useState(false);
   // the whole-ERP workbook link: which sheets (the link carries them; all when every box is ticked)
   const isAdmin = useAuth().user?.role === 'admin';
-  const offeredSheets = WORKBOOK_SHEETS.filter((x) => isAdmin || !x.admin);
+  // Other invoice types found in the sale reports (another company's, e.g. MT): offered as extra sheets, not ticked until chosen.
+  const [otherTypes, setOtherTypes] = useState<string[]>([]);
+  const extraSheets = otherTypes.map((p) => ({ key: `sale_reports_${p.toLowerCase()}`, label: `${p} Sale Report`, admin: true }));
+  const offeredSheets = [...WORKBOOK_SHEETS, ...extraSheets].filter((x) => isAdmin || !x.admin);
   const [sheetsPicked, setSheetsPicked] = useState<Set<string>>(() => new Set(WORKBOOK_SHEETS.map((x) => x.key)));
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.saleReports.list({ limit: 1 }).then((r) => {
+      const found = (r.invoicePrefixes || []).map((x) => x.prefix).filter((p): p is string => !!p && /^[A-Z]{1,10}$/.test(p) && p !== 'TS' && p !== 'PE');
+      setOtherTypes(found);
+    }).catch(() => {});
+  }, [isAdmin]);
 
   useEffect(() => {
     api.export
@@ -285,7 +297,7 @@ export function ExportQuotationsModal({ status, onClose = () => {}, embedded = f
 
                     <div className="mt-2 border-t border-line2 pt-3 flex flex-col gap-2">
                       <b>Whole ERP in one Excel file (one sheet per area)</b>
-                      <small className="ts-hint">The same key also opens a workbook with the sheets you tick. In Excel: Data → Get Data → From Web, paste this link, tick <b>Select multiple items</b> and every sheet, then Load. <b>Refresh All</b> updates all sheets together. The Quotations sheet uses the columns chosen above.</small>
+                      <small className="ts-hint">The same key also opens a workbook with the sheets you tick. In Excel: Data → Get Data → From Web, paste this link, tick <b>Select multiple items</b> and every sheet, then Load. <b>Refresh All</b> updates all sheets together. The Quotations sheet uses the columns chosen above. TS and PE sale reports each have their own sheet; another company's invoice type appears as an extra box when it exists: tick it to add its sheet.</small>
                       <div className="flex flex-wrap gap-x-4 gap-y-1">
                         {offeredSheets.map((x) => (
                           <label key={x.key} className="flex cursor-pointer items-center gap-1.5 text-[12.5px]">
