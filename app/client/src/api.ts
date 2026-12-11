@@ -1196,6 +1196,8 @@ export interface DashboardData {
     /** Customer POs received (PO received on quotations and manual POs) in the period, and how many have an invoice. */
     posReceived?: number;
     posInvoiced?: number;
+    /** Customer POs whose quotation / order has a performa invoice. */
+    posWithPi?: number;
     performaInvoices: number;
     rowsNeedingReview: number;
   };

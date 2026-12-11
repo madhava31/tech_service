@@ -161,13 +161,14 @@ async function customerPoCounts(range) {
       .prepare(
         `SELECT COUNT(*) AS c,
                 COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM quotation_invoice i WHERE i.quotation_po_id = po.id
-                                                  OR (i.quotation_id = po.quotation_id AND i.quotation_po_id IS NULL))) AS inv
+                                                  OR (i.quotation_id = po.quotation_id AND i.quotation_po_id IS NULL))) AS inv,
+                COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM performa_invoice pi WHERE pi.quotation_id = po.quotation_id)) AS with_pi
            FROM quotation_po po WHERE 1=1${r.sql}`
       )
       .get(...r.params);
-    return { posReceived: Number(row?.c || 0), posInvoiced: Number(row?.inv || 0) };
+    return { posReceived: Number(row?.c || 0), posInvoiced: Number(row?.inv || 0), posWithPi: Number(row?.with_pi || 0) };
   } catch {
-    return { posReceived: 0, posInvoiced: 0 };
+    return { posReceived: 0, posInvoiced: 0, posWithPi: 0 };
   }
 }
 

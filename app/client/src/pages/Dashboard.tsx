@@ -448,8 +448,8 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
   const stageCount = (k: string) => stages.find((st) => st.key === k)?.count ?? 0;
   const openStages = [stageCount('draft'), stageCount('sent'), stageCount('negotiation'), stageCount('accepted')];
   const openMax = Math.max(1, ...openStages);
-  // Share of the customer POs received that have an invoice.
-  const invoicedPct = counts?.posReceived ? Math.min(100, Math.round(((counts.posInvoiced ?? 0) / counts.posReceived) * 100)) : 0;
+  // Share of the customer POs received that have a performa invoice.
+  const invoicedPct = counts?.posReceived ? Math.min(100, Math.round(((counts.posWithPi ?? 0) / counts.posReceived) * 100)) : 0;
   const acceptedRate = pipelineAcceptedRate || 0;
   const wonValueShare = pipeline && pipeline.summary.totalValue > 0 ? pipeline.summary.wonValue / pipeline.summary.totalValue : 0;
   const closed = (pipeline?.summary.wonCount ?? 0) + (pipeline?.summary.lostCount ?? 0);
@@ -523,18 +523,18 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
           <Link className="ts-kfoot" to="/purchase-orders">See POs received</Link>
         </div>
         <div className="ts-card" style={{ ['--i' as string]: 2 }}>
-          <div className="ts-ch">Purchase orders</div>
+          <div className="ts-ch">Performa invoices</div>
           <div className="ts-kbody"><div>
-            {loading ? skel('40%') : <div className="ts-val num"><CountUp value={counts?.posReceived ?? 0} format={(v) => Math.round(v).toLocaleString('en-IN')} /></div>}
-            <div className="ts-delta">{counts ? `${(counts.posInvoiced ?? 0).toLocaleString('en-IN')} invoiced` : '—'}</div></div>
-            <svg className="ts-ring" width="46" height="46" viewBox="0 0 46 46" aria-label={`${invoicedPct}% of purchase orders invoiced`}>
-              <title>{invoicedPct}% of purchase orders invoiced</title>
+            {loading ? skel('40%') : <div className="ts-val num"><CountUp value={counts?.performaInvoices ?? 0} format={(v) => Math.round(v).toLocaleString('en-IN')} /></div>}
+            <div className="ts-delta">{counts ? `For ${(counts.posWithPi ?? 0).toLocaleString('en-IN')} of ${(counts.posReceived ?? 0).toLocaleString('en-IN')} customer POs` : '—'}</div></div>
+            <svg className="ts-ring" width="46" height="46" viewBox="0 0 46 46" aria-label={`${invoicedPct}% of customer POs have a performa invoice`}>
+              <title>{invoicedPct}% of customer POs have a performa invoice</title>
               <circle className="ts-bg" cx="23" cy="23" r="19" />
               <circle className="ts-fg" cx="23" cy="23" r="19" transform="rotate(-90 23 23)" strokeDasharray={RING} strokeDashoffset={counts ? RING * (1 - invoicedPct / 100) : RING} />
               <text x="23" y="27" textAnchor="middle">{invoicedPct}%</text>
             </svg>
           </div>
-          <Link className="ts-kfoot" to="/purchase-orders">See purchase orders</Link>
+          <Link className="ts-kfoot" to="/performa-invoices">See performa invoices</Link>
         </div>
         <div className="ts-card" style={{ ['--i' as string]: 3 }}>
           <div className="ts-ch">PO received rate</div>
