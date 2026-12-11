@@ -13,6 +13,13 @@ import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
 type Line = { key: number; product_id: number | null; part_no: string; description: string; hsn_sac: string; unit: string; qty: string; price: string; gst: string };
 
 const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (iso: string, days: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let nextKey = 1;
 const blankLine = (): Line => ({ key: nextKey++, product_id: null, part_no: '', description: '', hsn_sac: '', unit: 'Nos', qty: '1', price: '', gst: '18' });
@@ -31,6 +38,11 @@ export default function ManualOrderNew() {
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState(today());
   const [receivedDate, setReceivedDate] = useState(today());
+  // Payment due date: the date + the payment due days (30 by default, as set in Settings), like the invoice of a quotation. It can be changed.
+  const [dueDays, setDueDays] = useState(30);
+  const [dueDate, setDueDate] = useState('');
+  const [dueTouched, setDueTouched] = useState(false);
+  const shownDue = dueTouched && dueDate ? dueDate : addDays(poDate, dueDays);
   const [engineerId, setEngineerId] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
@@ -39,6 +51,7 @@ export default function ManualOrderNew() {
 
   useEffect(() => {
     api.companies.list().then(setCompanies).catch(() => {});
+    api.settings.get({ lite: true }).then((st) => { if (st.default_payment_due_days !== undefined && Number.isFinite(Number(st.default_payment_due_days))) setDueDays(Number(st.default_payment_due_days)); }).catch(() => {});
     api.products.list().then(setProducts).catch(() => {});
     api.engineers.list(true).then(setEngineers).catch(() => {});
     Promise.all([api.firms.list(), api.firms.branches().catch(() => [] as Branch[])])
@@ -111,6 +124,7 @@ export default function ManualOrderNew() {
         notes,
         pricing_mode: 'itemized',
         quotation_type: 'standard',
+        payment_due_days: Math.min(365, Math.max(0, daysBetween(poDate, shownDue) || 0)),
         items: ready.map((l) => ({
           product_id: l.product_id,
           part_no: l.part_no || null,
@@ -186,6 +200,14 @@ export default function ManualOrderNew() {
           <div className="ts-fld">
             <label htmlFor="mo-date">{doc === 'po' ? 'PO date' : 'Date'}</label>
             <input id="mo-date" type="date" className="ts-fi" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
+          </div>
+          <div className="ts-fld">
+            <label htmlFor="mo-due">Payment due date</label>
+            <input id="mo-due" type="date" className="ts-fi" min={poDate} value={shownDue} onChange={(e) => { setDueDate(e.target.value); setDueTouched(true); }} />
+            <small className="ts-hint">
+              {dueTouched ? 'Set by hand. ' : `${doc === 'po' ? 'PO' : 'PI'} date + ${dueDays} days. `}
+              {dueTouched && <button type="button" className="underline" onClick={() => { setDueTouched(false); setDueDate(''); }}>Reset</button>}
+            </small>
           </div>
           {doc === 'po' && (
             <div className="ts-fld">
