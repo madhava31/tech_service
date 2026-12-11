@@ -214,6 +214,20 @@ export function ExportQuotationsModal({ status, onClose = () => {}, embedded = f
     try { await api.export.keys.remove(k.id); loadKeys(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not delete the link.'); }
   }
 
+  // Delete from the Edit panel: revoke (the link stops working) and remove it from the list in one step.
+  async function deleteWhileEditing() {
+    if (!editing) return;
+    if (!window.confirm(`Delete "${editing.label}"? Any Excel file using this link stops updating, and the link is removed from the list. This cannot be undone.`)) return;
+    setError('');
+    try {
+      await api.export.keys.revoke(editing.id);
+      await api.export.keys.remove(editing.id);
+      setEditing(null);
+      showToast('Link deleted.');
+      loadKeys();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not delete the link.'); }
+  }
+
   async function removeAllRevoked() {
     if (!window.confirm('Delete all revoked links from the list? Working links are not touched.')) return;
     try { const r = await api.export.keys.removeRevoked(); showToast(`${r.deleted} revoked ${r.deleted === 1 ? 'link' : 'links'} deleted.`); loadKeys(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not delete the links.'); }
@@ -335,6 +349,8 @@ export function ExportQuotationsModal({ status, onClose = () => {}, embedded = f
                     <div className="flex gap-2">
                       <button type="button" className="ts-btn ts-dark ts-xs" onClick={saveColumns} disabled={savingColumns || editing.picked.size === 0}>{savingColumns ? 'Saving…' : 'Save columns'}</button>
                       <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setEditing(null)}>Cancel</button>
+                      <span style={{ flex: 1 }} />
+                      <button type="button" className="ts-btn ts-ghost ts-xs !text-bad" onClick={deleteWhileEditing}>Delete link</button>
                     </div>
                   </div>
                 )}
