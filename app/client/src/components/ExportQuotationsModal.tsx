@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ExportKey } from '../api';
 import { showToast } from '../lib/savePdf';
+import { useAuth } from '../auth';
+
+// The sheets of the whole-ERP workbook link (api/_lib/export/workbook.js). Admin-only sheets are not offered to other users.
+const WORKBOOK_SHEETS: { key: string; label: string; admin?: boolean }[] = [
+  { key: 'quotations', label: 'Quotations' },
+  { key: 'po_received', label: 'PO Received' },
+  { key: 'invoices', label: 'Invoices' },
+  { key: 'performa_invoices', label: 'Performa Invoices' },
+  { key: 'sale_reports', label: 'Sale Reports', admin: true },
+  { key: 'stock', label: 'Stock' },
+  { key: 'payments', label: 'Payments', admin: true },
+  { key: 'stock_movements', label: 'Stock Movements', admin: true },
+  { key: 'serial_numbers', label: 'Serial Numbers', admin: true },
+  { key: 'follow_ups', label: 'Follow-ups', admin: true },
+  { key: 'customers', label: 'Customers', admin: true },
+  { key: 'products', label: 'Products', admin: true },
+];
 
 // v2: the product columns were added; everyone starts once from the new default order.
 const STORAGE_KEY = 'technicon_quotation_export_columns.v2';
@@ -61,6 +78,10 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
   const [livePicked, setLivePicked] = useState<Set<string>>(new Set()); // the columns of a new link
   const [editing, setEditing] = useState<{ id: number; label: string; picked: Set<string> } | null>(null);
   const [savingColumns, setSavingColumns] = useState(false);
+  // the whole-ERP workbook link: which sheets (the link carries them; all when every box is ticked)
+  const isAdmin = useAuth().user?.role === 'admin';
+  const offeredSheets = WORKBOOK_SHEETS.filter((x) => isAdmin || !x.admin);
+  const [sheetsPicked, setSheetsPicked] = useState<Set<string>>(() => new Set(WORKBOOK_SHEETS.map((x) => x.key)));
 
   useEffect(() => {
     api.export
@@ -118,6 +139,14 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
     if (!newKeySaved && livePicked.size) q.set('columns', inOrder(livePicked).join(','));
     if (status) q.set('status', status);
     return `${window.location.origin}/api/export/live/quotations.xlsx?${q.toString()}`;
+  };
+
+  // The same key, a different feed: one workbook with a sheet per area. `sheets` is left out when every offered sheet is ticked.
+  const workbookUrl = (key: string) => {
+    const q = new URLSearchParams({ key, layout: '2' });
+    const chosen = offeredSheets.filter((x) => sheetsPicked.has(x.key)).map((x) => x.key);
+    if (chosen.length < offeredSheets.length) q.set('sheets', chosen.join(','));
+    return `${window.location.origin}/api/export/live/workbook.xlsx?${q.toString()}`;
   };
 
   async function createKey() {
@@ -248,6 +277,23 @@ export function ExportQuotationsModal({ status, onClose }: { status?: string; on
                       <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setNewKey(null)}>I have copied it</button>
                     </div>
                     <small className="ts-hint">Anyone with this link can read the quotation list until you revoke it. It cannot be shown again; create a new one if you lose it.</small>
+
+                    <div className="mt-2 border-t border-line2 pt-3 flex flex-col gap-2">
+                      <b>Whole ERP in one Excel file (one sheet per area)</b>
+                      <small className="ts-hint">The same key also opens a workbook with the sheets you tick. In Excel: Data → Get Data → From Web, paste this link, tick <b>Select multiple items</b> and every sheet, then Load. <b>Refresh All</b> updates all sheets together. The Quotations sheet uses the columns chosen above.</small>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        {offeredSheets.map((x) => (
+                          <label key={x.key} className="flex cursor-pointer items-center gap-1.5 text-[12.5px]">
+                            <input type="checkbox" checked={sheetsPicked.has(x.key)} onChange={(e) => { const n = new Set(sheetsPicked); if (e.target.checked) n.add(x.key); else n.delete(x.key); setSheetsPicked(n); }} />
+                            {x.label}
+                          </label>
+                        ))}
+                      </div>
+                      <textarea readOnly rows={3} className="ts-fi font-mono text-[11.5px]" value={workbookUrl(newKey)} onFocus={(e) => e.target.select()} />
+                      <div className="flex gap-2">
+                        <button type="button" className="ts-btn ts-dark ts-xs" disabled={sheetsPicked.size === 0} onClick={() => copy(workbookUrl(newKey))}>Copy workbook link</button>
+                      </div>
+                    </div>
                   </div>
                 )}
 

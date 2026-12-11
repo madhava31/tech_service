@@ -7,6 +7,7 @@
 //   DELETE /api/export/keys/:id/permanent (signed in)  delete a key that is already revoked, so it leaves the list
 //   DELETE /api/export/keys/revoked  (signed in)  delete all of the user's revoked keys
 //   GET    /api/export/live/quotations.xlsx?key=...&columns=...   the feed: key only, no login cookie, read only
+//   GET    /api/export/live/workbook.xlsx?key=...&sheets=a,b&from=&to=   the whole-ERP workbook: one sheet per area (export/workbook.js)
 //
 // The table comes from migration 009; until it is applied every route here answers 503 MIGRATION_REQUIRED.
 import crypto from 'node:crypto';
@@ -15,6 +16,7 @@ import db from '../db/index.js';
 import { createSchemaGuard, missingColumns } from '../db/schemaGuard.js';
 import { sendRouteError } from '../http/errors.js';
 import { buildQuotationExport, sendExcelResponse, QUOTATION_EXPORT_KEYS } from '../routes/export.js';
+import { buildWorkbook } from './workbook.js';
 
 export const KEY_COLUMNS = { export_api_key: ['id', 'user_id', 'label', 'key_hash', 'key_hint', 'created_at', 'last_used_at', 'revoked_at'] };
 export const requireExportKeys = createSchemaGuard(KEY_COLUMNS, 'Live Excel link', 'Something went wrong. Please try again.', '009');
@@ -84,6 +86,7 @@ export function createFeedHandler({ store, build, send, limiter }) {
       const { buffer, filename } = await build(query, scope);
       send(res, buffer, filename);
     } catch (err) {
+      if (err?.status === 400) return res.status(400).json({ error: err.message });
       console.error('Live export failed:', err);
       res.status(500).json({ error: 'Something went wrong. Please try again.' });
     }
@@ -214,10 +217,19 @@ const dbStore = {
 
 // Mounted in app/api/index.js: the feed WITHOUT requireAuth (the key is the credential), the key routes WITH it.
 export const liveFeedRouter = Router();
+// One limiter for both feeds, so wrong guesses on either count together.
+const feedLimiter = createFailLimiter();
 liveFeedRouter.get(
   '/quotations.xlsx',
   requireExportKeys,
-  createFeedHandler({ store: dbStore, build: buildQuotationExport, send: sendExcelResponse, limiter: createFailLimiter() })
+  createFeedHandler({ store: dbStore, build: buildQuotationExport, send: sendExcelResponse, limiter: feedLimiter })
+);
+
+// The whole-ERP workbook: the same keys, the same checks, many sheets (Quotations, PO Received, Invoices, ...).
+liveFeedRouter.get(
+  '/workbook.xlsx',
+  requireExportKeys,
+  createFeedHandler({ store: dbStore, build: buildWorkbook, send: sendExcelResponse, limiter: feedLimiter })
 );
 
 export const keysRouter = Router();

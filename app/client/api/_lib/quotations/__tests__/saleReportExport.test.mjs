@@ -21,15 +21,12 @@ describe('sale report export filters', () => {
 });
 
 describe('GET /sales/reports', () => {
-  test('sends one workbook with a Sale Reports sheet and an Items sheet', async () => {
+  test('sends one sheet, one row per item sold, in the agreed column order', async () => {
     const seen = [];
     db.prepare = (sql) => ({
       all: async (...p) => {
         seen.push({ sql, p });
-        if (/FROM sale_report_item i\s+JOIN sale_report sr/.test(sql)) {
-          return [{ report_number: 'SR2627/1', sale_date: '2026-12-01', customer_name: 'Ganesha Ecopet', invoice_number: 'PE2627/405', status: 'CONFIRMED', part_number: 'AX-1', description: 'Pump', hsn_code: '8413', quantity: '2', unit_price: '1000', total_price: '2000' }];
-        }
-        return [{ id: 1, report_number: 'SR2627/1', sale_date: '2026-12-01', customer_name: 'Ganesha Ecopet', warehouse_name: 'Main', sales_engineer: 'Ravi', invoice_number: 'PE2627/405', source_type: 'INTERNAL_DOCUMENT', source_reference: 'Invoice PE2627/405', status: 'CONFIRMED', item_count: '1', total_quantity: '2', subtotal: '2000', tax_amount: '360', total_amount: '2360', notes: null }];
+        return [{ report_number: 'SR2627/1', sale_date: '2026-12-01', customer_name: 'Ganesha Ecopet', part_number: 'AX-1', description: 'Pump', quantity: '2', invoice_number: 'PE2627/405', po_number: '4500012345', source_type: 'INTERNAL_DOCUMENT', total_price: '2000' }];
       },
       get: async () => null,
       run: async () => ({}),
@@ -41,19 +38,19 @@ describe('GET /sales/reports', () => {
     await handler({ query: { status: 'CONFIRMED', startDate: '2026-04-01' } }, res);
 
     assert.match(res.headers['Content-Disposition'], /TECHNICON_Sale_Reports_\d{4}-\d{2}-\d{2}\.xlsx/);
-    assert.deepEqual(seen[0].p, ['CONFIRMED', '2026-04-01', 5000], 'filters, then the row limit');
-    assert.deepEqual(seen[1].p, [[1]], 'items of the listed reports only');
+    assert.equal(seen.length, 1, 'one query: the items of the filtered reports');
+    assert.deepEqual(seen[0].p, ['CONFIRMED', '2026-04-01', 20000], 'filters, then the row limit');
+    assert.match(seen[0].sql, /FROM sale_report_item i\s+JOIN sale_report sr/);
 
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(res.body);
-    assert.deepEqual(wb.worksheets.map((s) => s.name), ['Sale Reports', 'Items']);
-    const values = (sheet) => sheet.getSheetValues().flat().filter((v) => v !== undefined && v !== null);
-    const reports = values(wb.getWorksheet('Sale Reports'));
-    assert.ok(reports.includes('SR2627/1'));
-    assert.ok(reports.includes('Confirmed'), 'status in words');
-    assert.ok(reports.includes('Quotation / Invoice'), 'source in words');
-    assert.ok(reports.includes(2360), 'totals as numbers');
-    const items = values(wb.getWorksheet('Items'));
-    assert.ok(items.includes('AX-1') && items.includes('Pump') && items.includes(2000));
+    assert.deepEqual(wb.worksheets.map((s) => s.name), ['Sale Reports']);
+    const sheet = wb.getWorksheet('Sale Reports');
+    let header = null; let row = null;
+    sheet.eachRow((r) => { const v = r.values.slice(1); if (v[0] === 'Sale Report No') header = v; else if (v[0] === 'SR2627/1') row = r; });
+    assert.deepEqual(header, ['Sale Report No', 'Date', 'Customer', 'Part Number', 'Product Description', 'Quantity', 'Invoice Number', 'PO Number', 'Source', 'Item Total (₹)']);
+    const v = row.values.slice(1);
+    assert.equal(row.getCell(2).numFmt, 'dd-mm-yyyy', 'the date is a real date shown DD-MM-YYYY');
+    assert.deepEqual([v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]], ['Ganesha Ecopet', 'AX-1', 'Pump', 2, 'PE2627/405', '4500012345', 'Quotation / Invoice', 2000]);
   });
 });

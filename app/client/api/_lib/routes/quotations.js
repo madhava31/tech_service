@@ -824,7 +824,13 @@ router.post('/', moduleGuard, async (req, res) => {
           const finalPart = partNo || (it.description.replace(/[^a-zA-Z0-9\s]/g, '').split(/\s+/).slice(0, 2).map((w) => w.toUpperCase().slice(0, 4)).join('-') + `-${Math.floor(1000 + Math.random() * 9000)}`);
           let existingProd = null;
           if (pId) {
-            existingProd = await db.prepare(`SELECT id FROM product WHERE id = ?`).get(pId);
+            existingProd = await db.prepare(`SELECT id, part_no FROM product WHERE id = ?`).get(pId);
+            // The line's part number was changed to another catalogue product's: the line follows the part number, so its
+            // stock, waiting orders and invoices use that product (not the one the line was first linked to).
+            if (existingProd && partNo && String(existingProd.part_no).trim().toUpperCase() !== partNo.toUpperCase()) {
+              const byPart = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo);
+              if (byPart) existingProd = byPart;
+            }
           }
           if (!existingProd) {
             existingProd = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(finalPart);
@@ -1017,7 +1023,13 @@ router.put('/:id', moduleGuard, async (req, res) => {
           const finalPart = partNo || (it.description.replace(/[^a-zA-Z0-9\s]/g, '').split(/\s+/).slice(0, 2).map((w) => w.toUpperCase().slice(0, 4)).join('-') + `-${Math.floor(1000 + Math.random() * 9000)}`);
           let existingProd = null;
           if (pId) {
-            existingProd = await db.prepare(`SELECT id FROM product WHERE id = ?`).get(pId);
+            existingProd = await db.prepare(`SELECT id, part_no FROM product WHERE id = ?`).get(pId);
+            // The line's part number was changed to another catalogue product's: the line follows the part number, so its
+            // stock, waiting orders and invoices use that product (not the one the line was first linked to).
+            if (existingProd && partNo && String(existingProd.part_no).trim().toUpperCase() !== partNo.toUpperCase()) {
+              const byPart = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo);
+              if (byPart) existingProd = byPart;
+            }
           }
           if (!existingProd) {
             existingProd = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(finalPart);

@@ -495,6 +495,8 @@ export async function buildQuotationExport(query, scope = {}) {
       sql += ` AND q.created_by_user_id = ?`;
       params.push(Number(scope.createdByUserId));
     }
+    // The whole-ERP workbook lists quotations only; manual POs / PIs (TSMO...) have their own sheets.
+    if (scope.excludeManual) sql += ` AND q.number !~* '^TSMO'`;
 
     sql += ` ORDER BY q.id DESC LIMIT ?`;
     params.push(Number(limit) || 5000);
@@ -601,7 +603,8 @@ export async function buildQuotationExport(query, scope = {}) {
       clean: !!scope.clean,
     });
 
-    return { buffer, filename: `TECHNICON_Quotations_${dateTag}.xlsx` };
+    // `parts`: the sheet itself, so the whole-ERP workbook (export/workbook.js) can put it next to other sheets.
+    return { buffer, filename: `TECHNICON_Quotations_${dateTag}.xlsx`, parts: { title: 'TECHNICON SERVICES — QUOTATIONS MASTER REPORT', sheetName: 'Quotations', columns, data: sheetRows } };
   }
 }
 
@@ -792,111 +795,57 @@ const asNumber = (v) => (v === null || v === undefined || v === '' ? v : Number(
 
 /**
  * GET /api/export/sales/reports
- * The full Sale Reports download: a "Sale Reports" sheet (one row per report) and an "Items" sheet (one row per item sold),
- * both following the filters of the page.
+ * The Sale Reports download: ONE sheet, one row per item sold, in this order: Sale Report No, Date (DD-MM-YYYY), Customer,
+ * Part Number, Product Description, Quantity, Invoice Number, PO Number, Source, Item Total (₹). It follows the filters of the page.
+ * "Item Total" is the line amount (quantity x the quoted unit price, before GST: sale reports carry no GST).
+ * PO Number: the PO the report was raised against, else the POs recorded on its quotation, else the one named in its reference.
  */
 router.get('/sales/reports', async (req, res) => {
   try {
     const where = saleReportExportWhere(req.query);
-    const limit = Math.min(Number(req.query.limit) || 5000, 20000);
+    const limit = Math.min(Number(req.query.limit) || 20000, 50000);
 
     const rows = await db.prepare(`
       SELECT
-        sr.id,
         sr.report_number,
         sr.sale_date,
         COALESCE(c.name, sr.company_name_snapshot, 'Direct Customer') AS customer_name,
-        w.name AS warehouse_name,
-        COALESCE(e.name, 'Unassigned') AS sales_engineer,
+        i.part_number_snapshot AS part_number,
+        i.description_snapshot AS description,
+        i.quantity,
         sr.invoice_number,
+        COALESCE(
+          (SELECT p.po_number FROM quotation_po p WHERE p.id = sr.source_po_id AND p.quotation_id = sr.source_quotation_id),
+          (SELECT string_agg(p.po_number, ', ' ORDER BY p.po_date, p.id) FROM quotation_po p WHERE p.quotation_id = sr.source_quotation_id),
+          NULLIF(BTRIM(regexp_replace(COALESCE(sr.source_reference, ''), '^PO_RECEIVED\\s*#{0,1}\\s*', '', 'i')), '')
+        ) AS po_number,
         sr.source_type,
-        sr.source_reference,
-        sr.status,
-        (SELECT COUNT(*) FROM sale_report_item i WHERE i.sale_report_id = sr.id) AS item_count,
-        (SELECT COALESCE(SUM(i.quantity), 0) FROM sale_report_item i WHERE i.sale_report_id = sr.id) AS total_quantity,
-        COALESCE(sr.subtotal, 0) AS subtotal,
-        0 AS tax_amount,
-        COALESCE(sr.subtotal, 0) AS total_amount,
-        sr.notes
-      FROM sale_report sr
+        i.total_price
+      FROM sale_report_item i
+      JOIN sale_report sr ON sr.id = i.sale_report_id
       LEFT JOIN company c ON c.id = sr.company_id
-      LEFT JOIN warehouse w ON w.id = sr.warehouse_id
-      LEFT JOIN sales_engineer e ON e.id = sr.sales_engineer_id
       WHERE 1=1${where.sql}
-      ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC
+      ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, i.id
       LIMIT ?
     `).all(...where.params, limit);
 
-    const ids = rows.map((r) => Number(r.id));
-    const items = ids.length
-      ? await db.prepare(`
-          SELECT
-            sr.report_number,
-            sr.sale_date,
-            COALESCE(c.name, sr.company_name_snapshot, 'Direct Customer') AS customer_name,
-            sr.invoice_number,
-            sr.status,
-            i.part_number_snapshot AS part_number,
-            i.description_snapshot AS description,
-            i.hsn_code_snapshot AS hsn_code,
-            i.quantity,
-            i.unit_price,
-            i.total_price
-          FROM sale_report_item i
-          JOIN sale_report sr ON sr.id = i.sale_report_id
-          LEFT JOIN company c ON c.id = sr.company_id
-          WHERE sr.id = ANY(?::int[])
-          ORDER BY sr.sale_date DESC NULLS LAST, sr.id DESC, i.id
-        `).all(ids)
-      : [];
-
-    const label = (map, v) => map[v] || v || '';
     const data = rows.map((r) => ({
       ...r,
-      status: label(SALE_STATUS_LABELS, r.status),
-      source_type: label(SALE_SOURCE_LABELS, r.source_type),
-      item_count: asNumber(r.item_count),
-      total_quantity: asNumber(r.total_quantity),
-      subtotal: asNumber(r.subtotal),
-      tax_amount: asNumber(r.tax_amount),
-      total_amount: asNumber(r.total_amount),
-    }));
-    const itemData = items.map((r) => ({
-      ...r,
-      status: label(SALE_STATUS_LABELS, r.status),
+      source_type: SALE_SOURCE_LABELS[r.source_type] || r.source_type || '',
       quantity: asNumber(r.quantity),
-      unit_price: asNumber(r.unit_price),
       total_price: asNumber(r.total_price),
     }));
-
     const columns = [
-      { header: 'Sale Report No', key: 'report_number', minWidth: 18 },
-      { header: 'Sale Date', key: 'sale_date', minWidth: 14 },
-      { header: 'Customer', key: 'customer_name', minWidth: 26 },
-      { header: 'Warehouse', key: 'warehouse_name', minWidth: 20 },
-      { header: 'Sales Engineer', key: 'sales_engineer', minWidth: 20 },
-      { header: 'Invoice No', key: 'invoice_number', minWidth: 16 },
+      { header: 'Sale Report No', key: 'report_number', minWidth: 16 },
+      { header: 'Date', key: 'sale_date', minWidth: 13 },
+      { header: 'Customer', key: 'customer_name', minWidth: 28 },
+      { header: 'Part Number', key: 'part_number', minWidth: 18 },
+      { header: 'Product Description', key: 'description', minWidth: 38 },
+      { header: 'Quantity', key: 'quantity', type: 'number', align: 'right', minWidth: 10 },
+      { header: 'Invoice Number', key: 'invoice_number', minWidth: 18 },
+      { header: 'PO Number', key: 'po_number', minWidth: 20 },
       { header: 'Source', key: 'source_type', minWidth: 18 },
-      { header: 'Source Reference', key: 'source_reference', minWidth: 20 },
-      { header: 'Status', key: 'status', minWidth: 12 },
-      { header: 'Items', key: 'item_count', type: 'number', align: 'right', minWidth: 8 },
-      { header: 'Total Qty', key: 'total_quantity', type: 'number', align: 'right', minWidth: 10 },
-      { header: 'Subtotal (₹)', key: 'subtotal', type: 'currency', align: 'right', minWidth: 16 },
-      { header: 'Total (₹)', key: 'total_amount', type: 'currency', align: 'right', minWidth: 16 },
-      { header: 'Notes', key: 'notes', minWidth: 24 },
-    ];
-    const itemColumns = [
-      { header: 'Sale Report No', key: 'report_number', minWidth: 18 },
-      { header: 'Sale Date', key: 'sale_date', minWidth: 14 },
-      { header: 'Customer', key: 'customer_name', minWidth: 26 },
-      { header: 'Invoice No', key: 'invoice_number', minWidth: 16 },
-      { header: 'Status', key: 'status', minWidth: 12 },
-      { header: 'Part No', key: 'part_number', minWidth: 18 },
-      { header: 'Description', key: 'description', minWidth: 32 },
-      { header: 'HSN', key: 'hsn_code', minWidth: 10 },
-      { header: 'Qty', key: 'quantity', type: 'number', align: 'right', minWidth: 8 },
-      { header: 'Unit Price (₹)', key: 'unit_price', type: 'currency', align: 'right', minWidth: 16 },
-      { header: 'Line Total (₹)', key: 'total_price', type: 'currency', align: 'right', minWidth: 16 },
+      { header: 'Item Total (₹)', key: 'total_price', type: 'currency', align: 'right', minWidth: 16 },
     ];
 
     const { status, sourceType, q, startDate, endDate, invoicePrefix } = req.query;
@@ -906,14 +855,13 @@ router.get('/sales/reports', async (req, res) => {
       columns,
       data,
       filters: {
-        Status: status ? label(SALE_STATUS_LABELS, status) : '',
-        Source: sourceType ? label(SALE_SOURCE_LABELS, sourceType) : '',
+        Status: status ? (SALE_STATUS_LABELS[status] || status) : '',
+        Source: sourceType ? (SALE_SOURCE_LABELS[sourceType] || sourceType) : '',
         'Invoice type': invoicePrefix ? (invoicePrefix === NO_INVOICE ? 'No prefix' : String(invoicePrefix).toUpperCase()) : '',
         Search: q,
         From: startDate,
         To: endDate,
       },
-      extraSheets: [{ sheetName: 'Items', title: 'TECHNICON SERVICES — ITEMS SOLD', columns: itemColumns, data: itemData }],
     });
 
     const dateTag = new Date().toISOString().slice(0, 10);
