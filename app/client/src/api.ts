@@ -838,6 +838,14 @@ export interface AuditLogEntry {
   user: string | null;
 }
 
+export interface PartQuote {
+  company: string; quotation_id: number; quotation_number: string; date: string; qty: number;
+  list_price: number | null; price: number | null; discount: { percent: number } | { amount: number } | null;
+}
+export interface PartHistory {
+  part_no: string; description: string; company_count: number; quotation_count: number; latest: PartQuote; companies: PartQuote[];
+}
+
 export interface AuditLogResponse {
   entries: AuditLogEntry[];
   total: number;
@@ -1577,6 +1585,8 @@ export const api = {
     },
   },
   quotations: {
+    /** Who asked for a part and the price quoted last, for the search box of the quotations list. */
+    partHistory: (q: string) => request<{ parts: PartHistory[] }>(`/quotations/part-search?q=${encodeURIComponent(q)}`),
     list: ((params?: QuotationListParams, signal?: AbortSignal) => {
       if (!params || (!params.page && !params.pageSize && !params.paginated && !params.searchNumber && !params.searchCompany && !params.status && !params.dateStart && !params.dateEnd && params.minAmount === undefined && params.maxAmount === undefined && !params.series)) {
         return request<Quotation[]>('/quotations', { signal });

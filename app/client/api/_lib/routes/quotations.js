@@ -19,6 +19,7 @@ import { requireInvoices, listInvoices, createInvoice, deleteInvoice, invoiceSto
 import { resolveUserId } from '../db/inventorySchema.js';
 import { dcStockReady, applyOrderStock } from '../stock/orderStock.js';
 import { releaseInvoiceSerials } from '../inventory/serials.js';
+import { partHistory, MIN_TERM } from '../quotations/partHistory.js';
 import { removeQuotationInvoiceReports } from '../sales/invoiceReports.js';
 import { stageSql, isAfterPoStage, INVOICE_COMPLETE_SQL } from '../quotations/stage.js';
 import { NEGOTIATION, ALL_STATUSES, EDITABLE_STATUSES, MODULE_EDITABLE_STATUSES, statusChangeError, takeRevisionSnapshot, dropUnchangedRevision, listRevisions } from '../quotations/negotiation.js';
@@ -422,6 +423,15 @@ router.get('/next-number', async (req, res) => {
   }
 });
 
+// The search by part number or description: who asked for that part and the price quoted last.
+router.get('/part-search', async (req, res) => {
+  try {
+    res.json({ parts: await partHistory(req.query.q, isAdmin(req) ? null : req.user.id) });
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Something went wrong. Please try again.');
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const progress = await progressColumns();
@@ -494,8 +504,14 @@ router.get('/', async (req, res) => {
       params.push(status);
     }
     if (numTerm) {
-      whereClauses.push(`q.number ILIKE ?`);
-      params.push(`%${numTerm}%`);
+      // The same box finds quotations by a part number or description on their lines (not for a quotation number like TS…/683).
+      if (numTerm.length >= MIN_TERM && !numTerm.includes('/') && !/^TS/i.test(numTerm)) {
+        whereClauses.push(`(q.number ILIKE ? OR EXISTS (SELECT 1 FROM quotation_item fi WHERE fi.quotation_id = q.id AND (fi.part_no ILIKE ? OR fi.description ILIKE ?)))`);
+        params.push(`%${numTerm}%`, `%${numTerm}%`, `%${numTerm}%`);
+      } else {
+        whereClauses.push(`q.number ILIKE ?`);
+        params.push(`%${numTerm}%`);
+      }
     }
     if (compTerm) {
       whereClauses.push(`c.name ILIKE ?`);

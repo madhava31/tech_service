@@ -11,6 +11,7 @@ import { ExportQuotationsModal } from '../components/ExportQuotationsModal';
 import { fmtDay } from '../components/ds/format';
 import { quotationStatusLabel, quotationStage, quotationStageClass } from '../lib/quotationStatus';
 import { seriesOptions, BASE_SERIES, type SeriesOption } from '../lib/quotationSeries';
+import { PartQuoteHistory } from '../components/PartQuoteHistory';
 
 const PAGE_SIZE = 25;
 
@@ -436,7 +437,7 @@ export default function Quotations() {
         <div className="ts-tbar">
           <label className="ts-search">
             <Search className="size-4" />
-            <input value={searchNumber} onChange={(e) => setSearchNumber(e.target.value)} placeholder="Search quotation number" aria-label="Search quotation number" />
+            <input value={searchNumber} onChange={(e) => setSearchNumber(e.target.value)} placeholder="Quotation no., part no. or description" aria-label="Search by quotation number, part number or description" />
           </label>
           <label className="ts-search">
             <Search className="size-4" />
@@ -496,6 +497,8 @@ export default function Quotations() {
             </div>
           </div>
         )}
+
+        <PartQuoteHistory term={debouncedNumber} />
 
         <div className="ts-tblwrap">
           <table>
