@@ -439,9 +439,11 @@ SHEETS.sale_reports_ts = saleReportSheet('TS');
 SHEETS.sale_reports_pe = saleReportSheet('PE');
 for (const [k, g] of Object.entries(STOCK_GROUPS)) SHEETS[`stock_${k}`] = stockSheet(g);
 
-// Every stock movement in one sheet: what came in, what went out, and the balance after, oldest first.
-SHEETS.stock_in_out = {
-  name: 'Stock In & Out',
+// Stock movements: what came in, what went out, and the balance after, oldest first. One sheet with everything, and one per
+// brand (the same Make groups as the stock sheets).
+function inOutSheet(name, group) {
+ return {
+  name,
   admin: true,
   async build(ctx) {
     const params = [];
@@ -463,7 +465,7 @@ SHEETS.stock_in_out = {
              FROM inventory_movement m
              JOIN product p ON p.id = m.product_id
              JOIN warehouse w ON w.id = m.warehouse_id
-            WHERE 1=1${where}
+            WHERE 1=1${group ? ` AND ${group.where}` : ''}${where}
             ORDER BY m.created_at DESC, m.id DESC
             LIMIT ${MAX_ROWS}
          ) x ORDER BY x.created_at ASC, x.id ASC`
@@ -476,7 +478,10 @@ SHEETS.stock_in_out = {
       data,
     };
   },
-};
+ };
+}
+SHEETS.stock_in_out = inOutSheet('Stock In & Out', null);
+for (const [k, g] of Object.entries(STOCK_GROUPS)) SHEETS[`stock_in_out_${k}`] = inOutSheet(`${g.label} In & Out`, g);
 
 export const SHEET_KEYS = Object.keys(SHEETS);
 
