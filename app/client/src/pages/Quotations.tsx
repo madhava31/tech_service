@@ -90,7 +90,6 @@ export default function Quotations() {
   // Expandable Search & Filter State
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchNumber, setSearchNumber] = useState('');
-  const [searchCompany, setSearchCompany] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [minAmount, setMinAmount] = useState('');
@@ -104,7 +103,6 @@ export default function Quotations() {
 
   // Debounced input terms
   const [debouncedNumber, setDebouncedNumber] = useState('');
-  const [debouncedCompany, setDebouncedCompany] = useState('');
   const [debouncedMinAmount, setDebouncedMinAmount] = useState('');
   const [debouncedMaxAmount, setDebouncedMaxAmount] = useState('');
 
@@ -112,12 +110,11 @@ export default function Quotations() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedNumber(searchNumber.trim());
-      setDebouncedCompany(searchCompany.trim());
       setDebouncedMinAmount(minAmount.trim());
       setDebouncedMaxAmount(maxAmount.trim());
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchNumber, searchCompany, minAmount, maxAmount]);
+  }, [searchNumber, minAmount, maxAmount]);
 
   // Request ID ref to prevent stale async race conditions
   const activeReqIdRef = useRef(0);
@@ -133,7 +130,6 @@ export default function Quotations() {
         pageSize: PAGE_SIZE,
         status: statusFilter || undefined,
         searchNumber: debouncedNumber || undefined,
-        searchCompany: debouncedCompany || undefined,
         dateStart: dateRange?.start,
         dateEnd: dateRange?.end,
         minAmount: debouncedMinAmount ? Number(debouncedMinAmount) : undefined,
@@ -203,7 +199,7 @@ export default function Quotations() {
         }
       }
     },
-    [statusFilter, debouncedNumber, debouncedCompany, dateFilter, debouncedMinAmount, debouncedMaxAmount, isAdmin, salesPersonFilter, seriesFilter]
+    [statusFilter, debouncedNumber, dateFilter, debouncedMinAmount, debouncedMaxAmount, isAdmin, salesPersonFilter, seriesFilter]
   );
 
   // Trigger reset load on filter or search changes
@@ -314,7 +310,6 @@ export default function Quotations() {
 
   const hasSearchFilters =
     searchNumber !== '' ||
-    searchCompany !== '' ||
     dateFilter !== 'all' ||
     minAmount !== '' ||
     maxAmount !== '' ||
@@ -327,7 +322,6 @@ export default function Quotations() {
     setSeriesFilter('');
     setSalesPersonFilter('');
     setSearchNumber('');
-    setSearchCompany('');
     setStatusFilter('');
     setDateFilter('all');
     setMinAmount('');
@@ -338,7 +332,6 @@ export default function Quotations() {
     setSeriesFilter('');
     setSalesPersonFilter('');
     setSearchNumber('');
-    setSearchCompany('');
     setDateFilter('all');
     setMinAmount('');
     setMaxAmount('');
@@ -435,13 +428,9 @@ export default function Quotations() {
 
       <section className="ts-card ts-white ts-tcard ts-tbl" style={{ ['--i' as string]: 0 }}>
         <div className="ts-tbar">
-          <label className="ts-search">
+          <label className="ts-search" style={{ flex: '1 1 360px' }}>
             <Search className="size-4" />
-            <input value={searchNumber} onChange={(e) => setSearchNumber(e.target.value)} placeholder="Quotation no., part no. or description" aria-label="Search by quotation number, part number or description" />
-          </label>
-          <label className="ts-search">
-            <Search className="size-4" />
-            <input value={searchCompany} onChange={(e) => setSearchCompany(e.target.value)} placeholder="Search customer" aria-label="Search customer" />
+            <input value={searchNumber} onChange={(e) => setSearchNumber(e.target.value)} placeholder="Search quotation no., customer, part no. or description" aria-label="Search by quotation number, customer, part number or description" />
           </label>
           <select className="ts-fi ts-sel" value={seriesFilter} onChange={(e) => setSeriesFilter(e.target.value)} aria-label="Filter by firm (number series)" title="Show only the quotations of one firm">
             <option value="">All firms</option>

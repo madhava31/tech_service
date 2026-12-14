@@ -7,6 +7,7 @@ import { pdfFileName } from '../lib/savePdf';
 import { useAuth } from '../auth';
 import { fmtDay } from '../components/ds/format';
 import { ReturnBadge } from '../components/ReturnBadge';
+import { DownloadLink } from '../components/DownloadLink';
 
 const typeLabel = (t: string) => (t === 'returnable' ? 'Returnable' : 'Non returnable');
 
@@ -162,6 +163,19 @@ export default function DeliveryChallans() {
                 Cancel
               </button>
             </>
+          )}
+          {filtered.length > 0 && (
+            <DownloadLink
+              className="ts-btn ts-ghost"
+              download
+              title="Download the challans shown here, with their items, as an Excel file"
+              href={api.deliveryChallans.exportUrl({
+                createdBy: isAdmin && salesPerson ? Number(salesPerson) : undefined,
+                ids: filtered.length < (rows?.length ?? 0) ? filtered.map((r) => r.id) : undefined,
+              })}
+            >
+              <FileDown className="size-4" /> Export Excel
+            </DownloadLink>
           )}
           <DownloadPdfButton url={api.deliveryChallans.blankPdfUrl()} fileName="Blank-Delivery-Challan.pdf" kind="delivery-challan" className="ts-btn ts-ghost">
             <Download /> Download blank challan

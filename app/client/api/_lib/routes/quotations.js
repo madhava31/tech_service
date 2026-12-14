@@ -506,11 +506,11 @@ router.get('/', async (req, res) => {
     if (numTerm) {
       // The same box finds quotations by a part number or description on their lines (not for a quotation number like TS…/683).
       if (numTerm.length >= MIN_TERM && !numTerm.includes('/') && !/^TS/i.test(numTerm)) {
-        whereClauses.push(`(q.number ILIKE ? OR EXISTS (SELECT 1 FROM quotation_item fi WHERE fi.quotation_id = q.id AND (fi.part_no ILIKE ? OR fi.description ILIKE ?)))`);
-        params.push(`%${numTerm}%`, `%${numTerm}%`, `%${numTerm}%`);
+        whereClauses.push(`(q.number ILIKE ? OR c.name ILIKE ? OR EXISTS (SELECT 1 FROM quotation_item fi WHERE fi.quotation_id = q.id AND (fi.part_no ILIKE ? OR fi.description ILIKE ?)))`);
+        params.push(`%${numTerm}%`, `%${numTerm}%`, `%${numTerm}%`, `%${numTerm}%`);
       } else {
-        whereClauses.push(`q.number ILIKE ?`);
-        params.push(`%${numTerm}%`);
+        whereClauses.push(`(q.number ILIKE ? OR c.name ILIKE ?)`);
+        params.push(`%${numTerm}%`, `%${numTerm}%`);
       }
     }
     if (compTerm) {

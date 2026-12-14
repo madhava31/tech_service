@@ -2048,6 +2048,13 @@ export const api = {
     pdfUrl: (id: number) => `${BASE}/delivery-challans/${id}/pdf`,
     downloadPdfUrl: (id: number) => `${BASE}/delivery-challans/${id}/pdf?download=1`,
     blankPdfUrl: () => `${BASE}/delivery-challans/blank/pdf`,
+    exportUrl: (params: { createdBy?: number; ids?: number[] } = {}) => {
+      const q = new URLSearchParams();
+      if (params.createdBy) q.set('createdBy', String(params.createdBy));
+      if (params.ids?.length) q.set('ids', params.ids.join(','));
+      const s = q.toString();
+      return `${BASE}/delivery-challans/export.xlsx${s ? `?${s}` : ''}`;
+    },
   },
   opportunities: {
     list: () => request<OpportunitiesData>('/opportunities'),

@@ -6,6 +6,7 @@ import { financialYear } from '../quotations/module.js';
 import { streamDeliveryChallanPdf, streamBlankDeliveryChallanPdf } from '../pdf/deliveryChallanPdf.js';
 import { dcStockReady, applyOrderStock, dcScope, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { resolveUserId } from '../db/inventorySchema.js';
+import { generateExcelBuffer } from './export.js';
 
 // Delivery challans: from a quotation (pre-filled) or typed manually. A challan stores a snapshot of
 // everything it prints and never carries a price. Visibility follows quotations: a sales person sees
@@ -261,6 +262,51 @@ router.get('/', async (req, res) => {
     res.json(withStock ? rows.map((r) => ({ ...r, return_status: returnStatus(r, [{ qty: r.total_qty, returned_qty: r.returned_qty }]) })) : rows);
   } catch (err) {
     sendRouteError(res, err, 500, 'Unable to load delivery challans. Please try again.');
+  }
+});
+
+// GET /api/delivery-challans/export.xlsx?createdBy=&ids=1,2 — the challans as an Excel file, one row per item (no prices).
+router.get('/export.xlsx', async (req, res) => {
+  try {
+    const v = visibleSql(req);
+    const where = [v.sql];
+    const params = [...v.params];
+    if (isAdmin(req) && /^\d+$/.test(String(req.query.createdBy || ''))) { where.push('dc.created_by_user_id = ?'); params.push(Number(req.query.createdBy)); }
+    // The rows shown on the page when a search is on.
+    const ids = String(req.query.ids || '').split(',').filter((x) => /^\d+$/.test(x)).slice(0, 2000);
+    if (ids.length) { where.push('dc.id = ANY(?::int[])'); params.push(`{${ids.join(',')}}`); }
+    const withStock = await dcStockReady();
+    const rows = await db
+      .prepare(
+        `SELECT dc.number, to_char(dc.date, 'DD-MM-YYYY') AS date, CASE dc.challan_type WHEN 'returnable' THEN 'Returnable' ELSE 'Non returnable' END AS type,
+                dc.customer_name, dc.quotation_number, i.part_no, i.description, i.qty::float8 AS qty,
+                ${withStock ? 'i.returned_qty::float8' : '0'} AS returned_qty, u.username AS created_by
+           FROM delivery_challan dc
+           LEFT JOIN quotation q ON q.id = dc.quotation_id
+           LEFT JOIN app_user u ON u.id = dc.created_by_user_id
+           LEFT JOIN delivery_challan_item i ON i.delivery_challan_id = dc.id
+          WHERE ${where.join(' AND ')}
+          ORDER BY dc.id, i.line_no
+          LIMIT 20000`
+      )
+      .all(...params);
+    const buffer = await generateExcelBuffer({
+      title: 'TECHNICON SERVICES — DELIVERY CHALLANS',
+      sheetName: 'Delivery Challans',
+      columns: [
+        { header: 'DC No', key: 'number', minWidth: 18 }, { header: 'Date', key: 'date', minWidth: 13 }, { header: 'Type', key: 'type', minWidth: 15 },
+        { header: 'Customer', key: 'customer_name', minWidth: 30 }, { header: 'Quotation No', key: 'quotation_number', minWidth: 18 },
+        { header: 'Part No', key: 'part_no', minWidth: 18 }, { header: 'Description', key: 'description', minWidth: 40 },
+        { header: 'Qty', key: 'qty', type: 'number', align: 'right', minWidth: 10 }, { header: 'Returned Qty', key: 'returned_qty', type: 'number', align: 'right', minWidth: 13 },
+        { header: 'Created By', key: 'created_by', minWidth: 16 },
+      ],
+      data: rows,
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="Delivery_Challans_${new Date().toISOString().slice(0, 10)}.xlsx"`);
+    res.send(Buffer.from(buffer));
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Unable to export delivery challans. Please try again.');
   }
 });
 
