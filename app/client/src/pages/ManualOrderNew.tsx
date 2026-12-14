@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type Company, type Product, type SalesEngineer, type Branch } from '../api';
 import SearchableSelect from '../components/SearchableSelect';
 import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
+import { PaymentDueField, addDays } from '../components/PaymentDueField';
 
 /**
  * Manual PO received / manual PI: for a customer who ordered without a quotation from the ERP (for example from an Excel
@@ -13,12 +14,6 @@ import { MANUAL_ORDER_PREFIX } from '../lib/manualOrder';
 type Line = { key: number; product_id: number | null; part_no: string; description: string; hsn_sac: string; unit: string; qty: string; price: string; gst: string };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const addDays = (iso: string, days: number) => {
-  const d = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return '';
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 const money = (n: number) => '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let nextKey = 1;
@@ -40,9 +35,8 @@ export default function ManualOrderNew() {
   const [receivedDate, setReceivedDate] = useState(today());
   // Payment due date: the date + the payment due days (30 by default, as set in Settings), like the invoice of a quotation. It can be changed.
   const [dueDays, setDueDays] = useState(30);
-  const [dueDate, setDueDate] = useState('');
-  const [dueTouched, setDueTouched] = useState(false);
-  const shownDue = dueTouched && dueDate ? dueDate : addDays(poDate, dueDays);
+  const [manualDue, setManualDue] = useState<string | null>(null);
+  const shownDue = manualDue ?? addDays(poDate, dueDays);
   const [engineerId, setEngineerId] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
@@ -201,14 +195,7 @@ export default function ManualOrderNew() {
             <label htmlFor="mo-date">{doc === 'po' ? 'PO date' : 'Date'}</label>
             <input id="mo-date" type="date" className="ts-fi" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
           </div>
-          <div className="ts-fld">
-            <label htmlFor="mo-due">Payment due date</label>
-            <input id="mo-due" type="date" className="ts-fi" min={poDate} value={shownDue} onChange={(e) => { setDueDate(e.target.value); setDueTouched(true); }} />
-            <small className="ts-hint">
-              {dueTouched ? 'Set by hand. ' : `${doc === 'po' ? 'PO' : 'PI'} date + ${dueDays} days. `}
-              {dueTouched && <button type="button" className="underline" onClick={() => { setDueTouched(false); setDueDate(''); }}>Reset</button>}
-            </small>
-          </div>
+          <PaymentDueField id="mo-due" label="Payment due date" baseDate={poDate} baseLabel={doc === 'po' ? 'PO date' : 'PI date'} days={dueDays} setDays={setDueDays} manual={manualDue} setManual={setManualDue} />
           {doc === 'po' && (
             <div className="ts-fld">
               <label htmlFor="mo-received">Received date</label>

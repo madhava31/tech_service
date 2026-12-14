@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type QuotationItem, type QuotationPo, type Warehouse } from '../api';
 import { showToast } from '../lib/savePdf';
+import { PaymentDueField, addDays } from './PaymentDueField';
 
-const addDays = (iso: string, days: number) => {
-  const d = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return '';
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-};
 
 /**
  * "Invoice" dialog, like "PO received": the user types the invoice number from their tax invoice, the invoice date,
@@ -57,8 +52,9 @@ export function InvoiceModal({
   const today = new Date().toISOString().slice(0, 10);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(today);
-  const [dueDate, setDueDate] = useState(addDays(today, dueDays));
-  const [dueTouched, setDueTouched] = useState(false);
+  const [days, setDays] = useState(dueDays);
+  const [manualDue, setManualDue] = useState<string | null>(null);
+  const dueDate = manualDue ?? addDays(invoiceDate, days);
   const [notes, setNotes] = useState('');
   const hasOrders = Object.keys(ordered).length > 0;
   const poOrdered = (po: QuotationPo | undefined, itemId: number) => (po ? po.items.filter((x) => x.quotation_item_id === itemId).reduce((a, x) => a + Number(x.qty), 0) : 0);
@@ -143,11 +139,8 @@ export function InvoiceModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [poId]);
 
-  // The payment due date follows the invoice date until the user changes it by hand.
-  const changeInvoiceDate = (v: string) => {
-    setInvoiceDate(v);
-    if (!dueTouched && v) setDueDate(addDays(v, dueDays));
-  };
+  // The payment due date follows the invoice date until the user sets the date by hand.
+  const changeInvoiceDate = (v: string) => setInvoiceDate(v);
 
   const setRow = (id: number, patch: Partial<{ checked: boolean; qty: string }>) => setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const chosen = rows.filter((r) => r.checked);
@@ -322,16 +315,7 @@ export function InvoiceModal({
             <label htmlFor="inv-date">Invoice date *</label>
             <input id="inv-date" type="date" className="ts-fi" value={invoiceDate} onChange={(e) => changeInvoiceDate(e.target.value)} />
           </div>
-          <div className="ts-fld">
-            <label htmlFor="inv-due">Payment due date *</label>
-            <input id="inv-due" type="date" className="ts-fi" min={invoiceDate} value={dueDate} onChange={(e) => { setDueDate(e.target.value); setDueTouched(true); }} />
-            <small className="ts-hint">
-              {dueTouched ? 'Set by hand. ' : `Invoice date + ${dueDays} days. `}
-              {dueTouched && (
-                <button type="button" className="underline" onClick={() => { setDueTouched(false); setDueDate(addDays(invoiceDate, dueDays)); }}>Reset</button>
-              )}
-            </small>
-          </div>
+          <PaymentDueField id="inv-due" label="Payment due date *" baseDate={invoiceDate} baseLabel="Invoice date" days={days} setDays={setDays} manual={manualDue} setManual={setManualDue} />
         </div>
 
         {pos.length > 0 && (
