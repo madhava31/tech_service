@@ -160,6 +160,8 @@ export default function Dashboard() {
 
 function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [showAllCos, setShowAllCos] = useState(false);
+  const [showAllProds, setShowAllProds] = useState(false);
   const [error, setError] = useState('');
 
   const [attention, setAttention] = useState<AttentionData | null>(null);
@@ -457,8 +459,8 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
   const sparkVals = displayedChartData.slice(-7).map((d) => d.value);
   const tickVals = displayedChartData.slice(-14).map((d) => d.value);
   const tickMax = Math.max(1, ...tickVals);
-  const topCos = (data?.topCompanies ?? []).slice(0, 4);
-  const topProds = (data?.topProducts ?? []).slice(0, 4);
+  const topCos = (data?.topCompanies ?? []).slice(0, showAllCos ? undefined : 4);
+  const topProds = (data?.topProducts ?? []).slice(0, showAllProds ? undefined : 4);
   const fuList = followUps ? [...followUps.overdue, ...followUps.dueToday, ...followUps.upcoming].slice(0, 4) : [];
   const overdueIds = new Set((followUps?.overdue ?? []).map((f) => f.id));
   const initials = (n?: string) => (n || '—').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -568,17 +570,21 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
       {/* Lists */}
       <div className="ts-grid ts-row3">
         <div className="ts-card ts-top-cust" style={{ ['--i' as string]: 6 }}>
-          <div className="ts-ch"><b>Top customers</b></div>
+          <div className="ts-rhead"><div className="ts-ch"><b>Top customers</b></div>
+            {(data?.topCompanies.length ?? 0) > 4 && <button type="button" className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13 }} onClick={() => setShowAllCos((v) => !v)}>{showAllCos ? 'Show less' : `View all (${data!.topCompanies.length}) →`}</button>}
+          </div>
           <p className="ts-muted" style={{ margin: '2px 0 0', fontSize: 13 }}>Revenue · {currentRange.label}</p>
-          {topCos.length ? <div className="ts-list">{topCos.map((c, i) => (
-            <div key={c.company_name} className="ts-li"><span className="ts-rk">0{i + 1}</span><div style={{ minWidth: 0 }}><div className="ts-nm">{c.company_name}</div><div className="ts-sub">{c.orders} order{c.orders === 1 ? '' : 's'}</div><div className="ts-meter"><i style={{ width: `${(c.total / topCos[0].total) * 100}%` }} /></div></div><span className="ts-amt num">{lakh(c.total)}</span></div>
+          {topCos.length ? <div className="ts-list" style={showAllCos ? { maxHeight: 420, overflowY: 'auto' } : undefined}>{topCos.map((c, i) => (
+            <div key={c.company_name} className="ts-li"><span className="ts-rk">{String(i + 1).padStart(2, '0')}</span><div style={{ minWidth: 0 }}><div className="ts-nm">{c.company_name}</div><div className="ts-sub">{c.orders} order{c.orders === 1 ? '' : 's'}</div><div className="ts-meter"><i style={{ width: `${(c.total / topCos[0].total) * 100}%` }} /></div></div><span className="ts-amt num">{lakh(c.total)}</span></div>
           ))}</div> : <div className="ts-dempty"><p>{loading ? 'Loading…' : 'No customer revenue in this period.'}</p></div>}
         </div>
         <div className="ts-card ts-top-prod" style={{ ['--i' as string]: 7 }}>
-          <div className="ts-ch"><b>Best-selling products</b></div>
+          <div className="ts-rhead"><div className="ts-ch"><b>Best-selling products</b></div>
+            {(data?.topProducts.length ?? 0) > 4 && <button type="button" className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13 }} onClick={() => setShowAllProds((v) => !v)}>{showAllProds ? 'Show less' : `View all (${data!.topProducts.length}) →`}</button>}
+          </div>
           <p className="ts-muted" style={{ margin: '2px 0 0', fontSize: 13 }}>By revenue · {currentRange.label}</p>
-          {topProds.length ? <div className="ts-list">{topProds.map((p, i) => (
-            <div key={p.part_no + i} className="ts-li"><span className="ts-rk">0{i + 1}</span><div style={{ minWidth: 0 }}><div className="ts-nm" title={p.product_description}>{p.product_description}</div><div className="ts-sub">{p.part_no} · {Math.round(p.qty).toLocaleString('en-IN')} units</div><div className="ts-meter"><i style={{ width: `${(p.total / topProds[0].total) * 100}%` }} /></div></div><span className="ts-amt num">{lakh(p.total)}</span></div>
+          {topProds.length ? <div className="ts-list" style={showAllProds ? { maxHeight: 420, overflowY: 'auto' } : undefined}>{topProds.map((p, i) => (
+            <div key={p.part_no + i} className="ts-li"><span className="ts-rk">{String(i + 1).padStart(2, '0')}</span><div style={{ minWidth: 0 }}><div className="ts-nm" title={p.product_description}>{p.product_description}</div><div className="ts-sub">{p.part_no} · {Math.round(p.qty).toLocaleString('en-IN')} units</div><div className="ts-meter"><i style={{ width: `${(p.total / topProds[0].total) * 100}%` }} /></div></div><span className="ts-amt num">{lakh(p.total)}</span></div>
           ))}</div> : <div className="ts-dempty"><p>{loading ? 'Loading…' : 'No product sales in this period.'}</p></div>}
         </div>
         <div className="ts-card ts-fu" style={{ ['--i' as string]: 8 }} ref={followUpsSectionRef}>

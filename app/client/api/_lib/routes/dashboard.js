@@ -206,7 +206,7 @@ router.get('/', async (req, res) => {
       .prepare(
         `SELECT company_name, SUM(total_amount)::float8 AS total, COUNT(*)::int AS orders
          FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0${sale.sql}
-         GROUP BY company_name ORDER BY total DESC LIMIT 10`
+         GROUP BY company_name ORDER BY total DESC LIMIT 500`
       )
       .all(...sale.params)).map((r) => ({ ...r, total: Number(r.total), orders: Number(r.orders) }));
 
@@ -215,7 +215,7 @@ router.get('/', async (req, res) => {
       .prepare(
         `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount)::float8 AS total, SUM(qty)::float8 AS qty
          FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0${sale.sql}
-         GROUP BY part_no ORDER BY total DESC LIMIT 10`
+         GROUP BY part_no ORDER BY total DESC LIMIT 500`
       )
       .all(...sale.params)).map((r) => ({ ...r, total: Number(r.total), qty: Number(r.qty) }));
 
