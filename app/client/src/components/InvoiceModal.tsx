@@ -15,7 +15,7 @@ import { PaymentDueField, addDays } from './PaymentDueField';
  * shows on the Waiting orders page until the stock comes in. After saving, the dialog shows what left the warehouse,
  * what is still pending and the stock that is left.
  */
-type StockRow = { tracked: boolean; on_hand: number; available: number; already_sent?: number; serials?: { id: number; serial_number: string; held_by?: string | null }[]; po_serial_ids?: number[]; po_serials_missing?: string[] };
+type StockRow = { tracked: boolean; on_hand: number; available: number; already_sent?: number; sent_by?: string; serials?: { id: number; serial_number: string; held_by?: string | null }[]; po_serial_ids?: number[]; po_serials_missing?: string[] };
 type Row = { id: number; checked: boolean; qty: string };
 const q3 = (n: number) => Math.round(n * 1000) / 1000;
 export function InvoiceModal({
@@ -120,7 +120,7 @@ export function InvoiceModal({
       .stock(quotationId, warehouseId === '' ? undefined : warehouseId, poId === '' ? undefined : poId)
       .then((r) => {
         if (!live) return;
-        const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, already_sent: x.already_sent, serials: x.serials, po_serial_ids: x.po_serial_ids, po_serials_missing: x.po_serials_missing }]));
+        const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, already_sent: x.already_sent, sent_by: x.sent_by, serials: x.serials, po_serial_ids: x.po_serial_ids, po_serials_missing: x.po_serials_missing }]));
         setStock(st);
         setRows(defaultRows(st));
         if (warehouseId === '' && r.warehouse) setWarehouseId(r.warehouse.id);
@@ -386,7 +386,7 @@ export function InvoiceModal({
                       {stock && (
                         <small className={`block text-[11.5px] ${stock[it.id as number]?.tracked && r.checked && Number(r.qty) > (stock[it.id as number]?.available ?? 0) + (stock[it.id as number]?.already_sent ?? 0) ? 'text-bad' : 'text-subtle'}`}>
                           {stock[it.id as number]?.tracked ? `In stock here: ${stock[it.id as number].available}` : 'Not tracked in stock'}
-                          {stock[it.id as number]?.already_sent ? ` · ${stock[it.id as number].already_sent} already sent by delivery challan (not taken out again)` : ''}
+                          {stock[it.id as number]?.already_sent ? ` · ${stock[it.id as number].already_sent} already sent by ${stock[it.id as number].sent_by || 'a sale report or delivery challan'} (not taken out again)` : ''}
                         </small>
                       )}
                       {r.checked && serialsNeeded(r.id, r.qty) > 0 && (

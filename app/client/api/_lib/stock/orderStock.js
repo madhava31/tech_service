@@ -254,6 +254,42 @@ export async function sentNotInvoiced(quotationId) {
   return left;
 }
 
+/** Pure: "sale report SR-1, SR-2 and delivery challan DC-3" from the documents of one product. */
+export function sentByText({ sr = [], dc = [] } = {}) {
+  const part = (label, list) => (list.length ? `${label} ${list.join(', ')}` : '');
+  return [part('sale report', sr), part('delivery challan', dc)].filter(Boolean).join(' and ');
+}
+
+/** Which confirmed sale reports and delivery challans of a quotation carry each product: Map product id -> { sr: [], dc: [] }. */
+export async function sentDocuments(quotationId) {
+  const q = Number(quotationId);
+  const reports = await db
+    .prepare(
+      `SELECT DISTINCT sri.product_id, sr.report_number AS number
+         FROM sale_report_item sri JOIN sale_report sr ON sr.id = sri.sale_report_id
+        WHERE sr.source_quotation_id = ? AND sr.status = 'CONFIRMED' AND sr.stock_tracked AND sri.product_id IS NOT NULL
+        ORDER BY number`
+    )
+    .all(q);
+  const challans = await db
+    .prepare(
+      `SELECT DISTINCT dci.product_id, dc.number
+         FROM delivery_challan_item dci JOIN delivery_challan dc ON dc.id = dci.delivery_challan_id
+        WHERE dc.quotation_id = ? AND dc.stock_tracked AND dci.product_id IS NOT NULL
+        ORDER BY dc.number`
+    )
+    .all(q);
+  const map = new Map();
+  const add = (kind, r) => {
+    const p = Number(r.product_id);
+    if (!map.has(p)) map.set(p, { sr: [], dc: [] });
+    map.get(p)[kind].push(r.number);
+  };
+  for (const r of reports) add('sr', r);
+  for (const r of challans) add('dc', r);
+  return map;
+}
+
 /** What would change, without changing anything: [{ product_id, qty }] (more than 0 = out, less than 0 = back). */
 export async function planOrderStock(scope, { extra } = {}) {
   const docs = await orderDocs(scope, extra);

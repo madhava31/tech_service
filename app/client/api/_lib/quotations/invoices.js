@@ -9,7 +9,7 @@ import { sendRouteError } from '../http/errors.js';
 import { poReceivedReady } from './poReceived.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { recordStockOut, recordStockIn } from '../inventory/service.js';
-import { dcStockReady, applyOrderStock, previewInvoiceStock, shareOverLines, sentNotInvoiced } from '../stock/orderStock.js';
+import { dcStockReady, applyOrderStock, previewInvoiceStock, shareOverLines, sentNotInvoiced, sentDocuments, sentByText } from '../stock/orderStock.js';
 import { todayIST } from '../inventory/movementReport.js';
 import { SerialError, serialsReady, trackedProducts, planInvoiceSerials, assignInvoiceSerials, releaseInvoiceSerials, serialsInStock } from '../inventory/serials.js';
 import { addInvoiceReport, removeInvoiceReport } from '../sales/invoiceReports.js';
@@ -550,12 +550,18 @@ export async function invoiceStock(req, res) {
     }
     // Migration 024: units a challan or sale report already sent for this quotation need no stock again.
     const sentLeft = new Map();
+    const sentBy = new Map(); // quotation item id -> which sale report / challan sent it
     if (await dcStockReady()) {
       const sent = await sentNotInvoiced(Number(req.params.id));
       if (sent.size) {
         const lineRows = await db.prepare(`SELECT id, product_id, qty FROM quotation_item WHERE quotation_id = ? AND product_id IS NOT NULL ORDER BY id`).all(Number(req.params.id));
         const asLines = lineRows.map((l) => ({ quotation_item_id: Number(l.id), product_id: Number(l.product_id), qty: Number(l.qty) }));
-        for (const l of shareOverLines(asLines, sent)) sentLeft.set(l.quotation_item_id, l.qty);
+        const docs = await sentDocuments(Number(req.params.id));
+        for (const l of shareOverLines(asLines, sent)) {
+          sentLeft.set(l.quotation_item_id, l.qty);
+          const text = sentByText(docs.get(l.product_id));
+          if (text) sentBy.set(l.quotation_item_id, text);
+        }
       }
     }
     res.json({
@@ -569,7 +575,7 @@ export async function invoiceStock(req, res) {
         const missing = mine.filter((m) => !list || !list.some((s) => String(s.serial_number).trim().toLowerCase() === String(m).trim().toLowerCase()));
         return {
           quotation_item_id: Number(r.quotation_item_id), tracked: !!r.tracked, on_hand: Number(r.on_hand), available: Number(r.available),
-          ...(sent ? { already_sent: sent } : {}), ...(list ? { serials: list } : {}),
+          ...(sent ? { already_sent: sent, sent_by: sentBy.get(Number(r.quotation_item_id)) || '' } : {}), ...(list ? { serials: list } : {}),
           ...(mine.length ? { po_serial_ids: mineIds, po_serials_missing: missing } : {}),
         };
       }),
