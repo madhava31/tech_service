@@ -1596,6 +1596,8 @@ export const api = {
   bulkEmail: {
     data: () => request<BulkEmailData>('/bulk-email'),
     history: () => request<{ rows: BulkEmailLogRow[] }>('/bulk-email/history'),
+    addEmail: (companyId: number, email: string) => request<{ emails: string[] }>(`/bulk-email/customers/${companyId}/email`, { method: 'POST', body: JSON.stringify({ email }) }),
+    sendOne: (body: BulkEmailContent & { batchId: string; to: string; name?: string; contact?: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/send-one', { method: 'POST', body: JSON.stringify(body) }),
     test: (body: BulkEmailContent & { to: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/test', { method: 'POST', body: JSON.stringify(body) }),
     send: (body: BulkEmailContent & { batchId: string; companyIds: number[] }) => request<{ results: BulkEmailResult[] }>('/bulk-email/send', { method: 'POST', body: JSON.stringify(body) }),
   },

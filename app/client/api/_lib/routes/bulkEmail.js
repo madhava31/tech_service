@@ -5,6 +5,7 @@ import { Router } from 'express';
 import db from '../db/index.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { sendRouteError } from '../http/errors.js';
+import apiCache from '../cache/apiCache.js';
 import { requireAdminFor } from '../auth/middleware.js';
 import { getMailProvider } from '../mail/index.js';
 import { listSenders, resolveSender } from '../mail/senders.js';
@@ -82,6 +83,59 @@ export function createBulkEmailRouter({ getProvider = getMailProvider, sender = 
         .prepare(`SELECT id, company_name, recipient, sender, subject, status, error_message, created_at FROM bulk_email_log ORDER BY id DESC LIMIT 200`)
         .all();
       res.json({ rows });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // Saves an email address on a company that has none, so it can be written to.
+  router.post('/customers/:id/email', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) throw new ValidationError('Invalid customer');
+      const emails = parseAddresses(req.body?.email, 'Email address', { required: true });
+      const company = await db.prepare(`SELECT id, email FROM company WHERE id = ?`).get(id);
+      if (!company) return res.status(404).json({ error: 'Customer not found' });
+      // Addresses already saved are kept; text that is not an address (like "N/A") is replaced.
+      const all = addressesOf(company.email, ...emails);
+      await db.prepare(`UPDATE company SET email = ? WHERE id = ?`).run(all.join(', '), id);
+      apiCache.invalidateTags(['companies']);
+      res.json({ emails: all });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // A single email to one address the admin types (a customer or anyone else). Logged like the others.
+  router.post('/send-one', async (req, res) => {
+    try {
+      const content = parseBulkContent(req.body);
+      const to = parseAddresses(req.body.to, 'To', { required: true });
+      const batchId = String(req.body.batchId || '');
+      if (!/^[A-Za-z0-9-]{8,64}$/.test(batchId)) throw new ValidationError('Invalid request');
+      const text = (v) => String(v || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+      const who = { name: text(req.body.name) || 'your company', contact: text(req.body.contact) };
+      const mail = provider();
+      const from = sender(content.sender);
+      if ((await sentLastDay()) + 1 > BULK_LIMITS.perDay) throw new ValidationError(`The daily limit of ${BULK_LIMITS.perDay} emails is reached. Send it tomorrow.`, 429);
+      const subject = fillTemplate(content.subject, who);
+      const info = await db
+        .prepare(
+          `INSERT INTO bulk_email_log (batch_id, company_id, company_name, recipient, sender, subject, status, sent_by)
+           VALUES (?, NULL, ?, ?, ?, ?, 'PENDING', ?) RETURNING id`
+        )
+        .run(batchId, text(req.body.name) || to[0], to.join(', '), from.address, subject, req.user.id);
+      let status = 'FAILED';
+      let error = null;
+      try {
+        status = (await mail.send({ from, to, cc: [], subject, text: fillTemplate(content.message, who), attachments: content.attachment ? [content.attachment] : [] })).status;
+      } catch (err) {
+        console.error('[bulk-email] send failed:', err?.message);
+        error = String(err?.message || 'Provider error').slice(0, 300);
+      }
+      await db.prepare(`UPDATE bulk_email_log SET status = ?, error_message = ? WHERE id = ?`).run(status, error, info.lastInsertRowid);
+      if (status === 'FAILED') return res.status(502).json({ error: 'The email could not be sent. Check the sender is connected.' });
+      res.json({ ok: true, simulated: status === 'SIMULATED_NOT_SENT' });
     } catch (err) {
       fail(res, err);
     }

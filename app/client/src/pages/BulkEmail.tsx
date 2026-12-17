@@ -35,6 +35,12 @@ export default function BulkEmail() {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [results, setResults] = useState<BulkEmailResult[]>([]);
+  // 'many': ticked customers. 'one': a single email to one typed address (or one chosen customer).
+  const [mode, setMode] = useState<'many' | 'one'>('many');
+  const [oneTo, setOneTo] = useState('');
+  const [oneId, setOneId] = useState('');
+  // the company an email address is being added to
+  const [adding, setAdding] = useState<{ id: number; email: string } | null>(null);
 
   const load = () => {
     api.bulkEmail.data().then((d) => {
@@ -55,6 +61,39 @@ export default function BulkEmail() {
   const selectable = shown.filter((c) => c.emails.length);
   const withoutEmail = (data?.customers ?? []).filter((c) => !c.emails.length).length;
   const chosen = (data?.customers ?? []).filter((c) => picked.has(c.id) && c.emails.length);
+
+  const oneCustomer = data?.customers.find((c) => String(c.id) === oneId);
+
+  const saveEmail = async () => {
+    if (!adding) return;
+    setError('');
+    try {
+      const r = await api.bulkEmail.addEmail(adding.id, adding.email.trim());
+      setData((d) => (d ? { ...d, customers: d.customers.map((c) => (c.id === adding.id ? { ...c, emails: r.emails } : c)) } : d));
+      setPicked((p) => new Set([...p, adding.id]));
+      if (String(adding.id) === oneId) setOneTo(r.emails.join(', '));
+      setAdding(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the email address.');
+    }
+  };
+
+  const sendOne = async () => {
+    if (!ready()) return;
+    if (!oneTo.trim()) { setError('Type the email address to send to.'); return; }
+    if (!window.confirm(`Send "${subject.trim()}" to ${oneTo.trim()} from ${sender}?${data?.simulated ? '\n\nNo mail provider is connected: nothing will really be sent.' : ''}`)) return;
+    setBusy('one');
+    try {
+      const batchId = `one-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const r = await api.bulkEmail.sendOne({ ...(await content()), batchId, to: oneTo.trim(), name: oneCustomer?.name, contact: oneCustomer?.contact_person });
+      setNote(r.simulated ? 'Simulated only: no email was sent. A real mail provider is not connected.' : `Email sent to ${oneTo.trim()}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send the email.');
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
 
   const content = async () => ({
     sender,
@@ -124,8 +163,37 @@ export default function BulkEmail() {
       {data?.simulated && <div className="ts-warnbox">No mail provider is connected, so sending is only simulated: nothing reaches the customers.</div>}
       {error && <div className="ts-warnbox">{error}</div>}
       {note && <div className="ts-card ts-white text-[13.5px]">{note}</div>}
-      {busy && busy !== 'test' && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
+      {busy && busy !== 'test' && busy !== 'one' && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
 
+      <div className="flex gap-2">
+        <button type="button" className={`ts-btn ts-xs ${mode === 'many' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('many')}>Many customers</button>
+        <button type="button" className={`ts-btn ts-xs ${mode === 'one' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('one')}>Single email</button>
+      </div>
+
+      {mode === 'one' && (
+        <section className="ts-card ts-white flex flex-col gap-3">
+          <b>1. Send to</b>
+          <div className="ts-fld">
+            <label htmlFor="be-one-customer">Customer (optional)</label>
+            <select id="be-one-customer" className="ts-fi ts-sel" value={oneId} onChange={(e) => { setOneId(e.target.value); setAdding(null); setOneTo(data?.customers.find((c) => String(c.id) === e.target.value)?.emails.join(', ') ?? ''); }}>
+              <option value="">Not a saved customer</option>
+              {data?.customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.emails.length ? '' : ' (no email)'}</option>)}
+            </select>
+          </div>
+          <div className="ts-fld">
+            <label htmlFor="be-one-to">Email address</label>
+            <input id="be-one-to" className="ts-fi" value={oneTo} onChange={(e) => setOneTo(e.target.value)} placeholder="name@company.com" />
+            {oneCustomer && !oneCustomer.emails.length && oneTo.includes('@') && (
+              <small className="ts-hint">
+                {oneCustomer.name} has no email saved.{' '}
+                <button type="button" className="underline" onClick={async () => { setError(''); try { const r = await api.bulkEmail.addEmail(oneCustomer.id, oneTo.trim()); setData((d) => (d ? { ...d, customers: d.customers.map((c) => (c.id === oneCustomer.id ? { ...c, emails: r.emails } : c)) } : d)); setNote(`Saved on ${oneCustomer.name}.`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save the email address.'); } }}>Save it to the company</button>
+              </small>
+            )}
+          </div>
+        </section>
+      )}
+
+      {mode === 'many' && (
       <section className="ts-card ts-white flex flex-col gap-3">
         <b>1. Customers ({chosen.length} ticked)</b>
         <div className="flex flex-wrap items-center gap-3">
@@ -136,15 +204,27 @@ export default function BulkEmail() {
         </div>
         <div className="max-h-72 overflow-y-auto rounded-lg border border-line2">
           {!data ? <p className="ts-empty">Loading…</p> : shown.map((c) => (
-            <label key={c.id} className={`flex items-center gap-2 border-b border-line2 px-3 py-1.5 text-[13px] ${c.emails.length ? 'cursor-pointer' : 'opacity-50'}`}>
-              <input type="checkbox" disabled={!c.emails.length} checked={picked.has(c.id) && c.emails.length > 0} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(c.id); else n.delete(c.id); setPicked(n); }} />
-              <span className="font-medium text-fg">{c.name}</span>
-              <span className="text-subtle truncate">{c.emails.join(', ') || 'no email saved'}</span>
-            </label>
+            <div key={c.id} className="flex flex-wrap items-center gap-2 border-b border-line2 px-3 py-1.5 text-[13px]">
+              <label className={`flex min-w-0 items-center gap-2 ${c.emails.length ? 'cursor-pointer' : 'opacity-60'}`}>
+                <input type="checkbox" disabled={!c.emails.length} checked={picked.has(c.id) && c.emails.length > 0} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(c.id); else n.delete(c.id); setPicked(n); }} />
+                <span className="font-medium text-fg">{c.name}</span>
+                <span className="text-subtle truncate">{c.emails.join(', ') || 'no email saved'}</span>
+              </label>
+              <span style={{ flex: 1 }} />
+              {!c.emails.length && adding?.id !== c.id && <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setAdding({ id: c.id, email: '' })}>Add email</button>}
+              {adding?.id === c.id && (
+                <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); saveEmail(); }}>
+                  <input type="email" autoFocus required className="ts-fi !w-60 !py-1" placeholder="name@company.com" aria-label={`Email of ${c.name}`} value={adding.email} onChange={(e) => setAdding({ id: c.id, email: e.target.value })} />
+                  <button type="submit" className="ts-btn ts-dark ts-xs">Save</button>
+                  <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setAdding(null)}>Cancel</button>
+                </form>
+              )}
+            </div>
           ))}
         </div>
-        {withoutEmail > 0 && <small className="ts-hint">{withoutEmail} companies have no email saved. Add it on the company or its contact to include them.</small>}
+        {withoutEmail > 0 && <small className="ts-hint">{withoutEmail} companies have no email saved. Use Add email on the row to include them.</small>}
       </section>
+      )}
 
       <section className="ts-card ts-white flex flex-col gap-3">
         <b>2. Message</b>
@@ -178,7 +258,9 @@ export default function BulkEmail() {
           <input type="email" className="ts-fi !w-72" placeholder="Your email, for a test" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
           <button type="button" className="ts-btn ts-ghost" onClick={sendTest} disabled={!!busy || !data?.configured}>{busy === 'test' ? 'Sending…' : 'Send test'}</button>
           <span style={{ flex: 1 }} />
-          <button type="button" className="ts-btn ts-dark" onClick={sendAll} disabled={!!busy || !data?.configured || !chosen.length}>Send to {chosen.length} {chosen.length === 1 ? 'customer' : 'customers'}</button>
+          {mode === 'many'
+            ? <button type="button" className="ts-btn ts-dark" onClick={sendAll} disabled={!!busy || !data?.configured || !chosen.length}>Send to {chosen.length} {chosen.length === 1 ? 'customer' : 'customers'}</button>
+            : <button type="button" className="ts-btn ts-dark" onClick={sendOne} disabled={!!busy || !data?.configured || !oneTo.trim()}>{busy === 'one' ? 'Sending…' : 'Send email'}</button>}
         </div>
         {data && <small className="ts-hint">{data.sentLastDay} sent in the last 24 hours, limit {data.perDay}.</small>}
         {problems.length > 0 && (
