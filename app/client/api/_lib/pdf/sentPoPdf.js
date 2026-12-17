@@ -150,7 +150,7 @@ export function streamSentPoPdf(res, { po, items = [], settings = {} }) {
   for (const l of String(po.company_address || '').split(/\r?\n/).map((v) => v.trim()).filter(Boolean)) to.push(l);
   if (po.company_state) to.push(po.company_state);
   if (po.company_gstin) to.push(`GSTIN: ${po.company_gstin}`);
-  if (po.company_contact_person) to.push(`Contact person: ${po.company_contact_person}`);
+  if (po.company_contact_person) to.push(`Kind Attention: ${po.company_contact_person}`);
   if (po.company_phone) to.push(`Phone: ${po.company_phone}`);
   for (const [i, l] of to.entries()) {
     doc.font(i === 1 ? B : R).text(l, M, y, { width: W * 0.58 });

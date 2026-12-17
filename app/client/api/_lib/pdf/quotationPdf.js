@@ -221,7 +221,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
   for (const l of String(quotation.company_address || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) toLines.push(l);
   if (quotation.company_state) toLines.push(quotation.company_state);
   // The contact person chosen for this quotation (a snapshot, see migration 004).
-  if (quotation.contact_person && !/^n\/?a$/i.test(String(quotation.contact_person).trim())) toLines.push(`Contact person: ${quotation.contact_person}`);
+  if (quotation.contact_person && !/^n\/?a$/i.test(String(quotation.contact_person).trim())) toLines.push(`Kind Attention: ${quotation.contact_person}`);
   if (quotation.contact_phone) toLines.push(`Phone: ${quotation.contact_phone}`);
   if (quotation.contact_email) toLines.push(`Email: ${quotation.contact_email}`);
   for (const l of toLines) {

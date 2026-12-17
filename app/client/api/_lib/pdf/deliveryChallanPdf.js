@@ -120,8 +120,8 @@ function draw(res, dc, { blank }) {
     for (const l of addrLines) { doc.text(l, lx, ly, { width: lw }); ly = doc.y; }
   }
   const pairY = blank ? boxY + capH + bodyH - 2 * lineH - 9 : Math.max(ly + 6, boxY + capH + bodyH - 2 * lineH - 9);
-  const labelW = 58;
-  for (const [j, [label, value]] of [['Person Name', v(dc.attention)], ['Phone No.', v(dc.phone)]].entries()) {
+  const labelW = 62;
+  for (const [j, [label, value]] of [['Kind Attention', v(dc.attention)], ['Phone No.', v(dc.phone)]].entries()) {
     const yy = pairY + j * lineH;
     doc.font(R).fontSize(8).fillColor('#222').text(label, lx, yy, { width: labelW, lineBreak: false });
     doc.text(':', lx + labelW + 6, yy, { lineBreak: false });
