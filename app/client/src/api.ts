@@ -838,6 +838,15 @@ export interface AuditLogEntry {
   user: string | null;
 }
 
+export interface BulkEmailData {
+  customers: { id: number; name: string; contact_person: string; emails: string[]; last_quoted: string | null }[];
+  senders: { address: string; name: string; label: string; default: boolean; available: boolean }[];
+  configured: boolean; simulated: boolean; sentLastDay: number; perDay: number; perRequest: number;
+}
+export interface BulkEmailContent { sender: string; subject: string; message: string; attachment: { filename: string; contentBase64: string } | null }
+export interface BulkEmailResult { companyId: number; name: string; status: 'SENT' | 'SIMULATED_NOT_SENT' | 'FAILED' | 'SKIPPED'; error?: string | null }
+export interface BulkEmailLogRow { id: number; company_name: string; recipient: string; sender: string; subject: string; status: string; error_message: string | null; created_at: string }
+
 export interface PartQuote {
   company: string; quotation_id: number; quotation_number: string; date: string; qty: number;
   list_price: number | null; price: number | null; discount: { percent: number } | { amount: number } | null;
@@ -1583,6 +1592,12 @@ export const api = {
       clearCache('products');
       return res;
     },
+  },
+  bulkEmail: {
+    data: () => request<BulkEmailData>('/bulk-email'),
+    history: () => request<{ rows: BulkEmailLogRow[] }>('/bulk-email/history'),
+    test: (body: BulkEmailContent & { to: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/test', { method: 'POST', body: JSON.stringify(body) }),
+    send: (body: BulkEmailContent & { batchId: string; companyIds: number[] }) => request<{ results: BulkEmailResult[] }>('/bulk-email/send', { method: 'POST', body: JSON.stringify(body) }),
   },
   quotations: {
     /** Who asked for a part and the price quoted last, for the search box of the quotations list. */

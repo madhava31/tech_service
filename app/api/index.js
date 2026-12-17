@@ -17,6 +17,7 @@ import performaInvoicesRouter from '../client/api/_lib/routes/performaInvoices.j
 import dashboardRouter from '../client/api/_lib/routes/dashboard.js';
 import reportsRouter from '../client/api/_lib/routes/reports.js';
 import settingsRouter from '../client/api/_lib/routes/settings.js';
+import bulkEmailRouter from '../client/api/_lib/routes/bulkEmail.js';
 import importsRouter from '../client/api/_lib/routes/imports.js';
 import aiRouter from '../client/api/_lib/routes/ai.js';
 import opportunitiesRouter from '../client/api/_lib/routes/opportunities.js';
@@ -289,6 +290,7 @@ app.use('/api/search', requireAuth, searchRouter);
 app.use('/api/firms', requireAuth, firmsRouter);
 app.use('/api/branches', requireAuth, branchesRouter);
 app.use('/api/delivery-challans', requireAuth, deliveryChallansRouter);
+app.use('/api/bulk-email', requireAuth, bulkEmailRouter);
 
 app.use((err, req, res, next) => {
   console.error('Unhandled API error:', err);

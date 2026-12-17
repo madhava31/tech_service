@@ -10,6 +10,7 @@ export const NAV: NavEntry[] = [
     { label: 'Purchase orders', path: '/purchase-orders', desc: 'Received POs, and POs sent to suppliers', also: ['/purchase-orders-not-invoiced'] },
     { label: 'Performa invoices', path: '/performa-invoices', desc: 'Invoices and collection' },
     { label: 'Payments overdue', path: '/payments-due', desc: 'Money still to come, most overdue first' },
+    { label: 'Bulk email', path: '/bulk-email', desc: 'Offers, reminders and greetings to customers', adminOnly: true },
     { label: 'Delivery challans', path: '/delivery-challans', desc: 'Dispatch documents, no prices' },
     { label: 'Sale reports', path: '/sale-reports', desc: 'Stock OUT and dispatch ledger', also: ['/flagged-sales-records'] },
     { label: 'Sales engineers', path: '/sales/engineers', desc: 'Targets and achievement' },
