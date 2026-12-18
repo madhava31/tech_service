@@ -12,6 +12,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { invoicesReady } from '../quotations/invoices.js';
 import { lineGstReady } from '../quotations/lineGst.js';
 import { dcStockReady } from '../stock/orderStock.js';
+import { extrasReady } from '../quotations/invoiceExtras.js';
 
 const AUTO_NOTE = 'Created automatically from the invoice.';
 const LOCK_KEY = 74120031; // pg_advisory_xact_lock key: one writer of invoice reports at a time
@@ -96,6 +97,22 @@ async function reportForInvoice(invoiceId, user) {
       )
       .all(invoiceId)
   ).map((l) => ({ ...l, qty: Number(l.qty), unit_price: Number(l.unit_price), tax_rate: Number(l.tax_rate) }));
+  // The invoice's extra products (not on the quotation, migration 034) are sold too.
+  if (await extrasReady()) {
+    const extra = await db
+      .prepare(
+        `SELECT x.product_id, COALESCE(p.part_no, x.part_no, '') AS part_no, COALESCE(p.description, x.description, '') AS description,
+                COALESCE(p.hsn_sac, '') AS hsn, x.qty::float8 AS qty, x.unit_price::float8 AS unit_price, COALESCE(q.tax_percent, 0)::float8 AS tax_rate
+           FROM quotation_invoice_extra_item x
+           JOIN quotation_invoice i ON i.id = x.quotation_invoice_id
+           JOIN quotation q ON q.id = i.quotation_id
+           JOIN product p ON p.id = x.product_id
+          WHERE x.quotation_invoice_id = ? AND x.qty > 0
+          ORDER BY x.id`
+      )
+      .all(invoiceId);
+    for (const l of extra) lines.push({ ...l, qty: Number(l.qty), unit_price: Number(l.unit_price), tax_rate: Number(l.tax_rate) });
+  }
   if (!lines.length) return null;
   const warehouseId = await warehouseFor(invoiceId);
   if (!warehouseId) return null;

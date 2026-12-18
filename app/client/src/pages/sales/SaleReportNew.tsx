@@ -44,6 +44,7 @@ interface SelectedLineItem {
   quantity: number | '';
   unitPrice: number | '';
   selected: boolean; // included in this report
+  extra?: boolean; // added by hand: not on the quotation, PO or PI
 }
 
 export default function SaleReportNew() {
@@ -357,6 +358,7 @@ export default function SaleReportNew() {
       quantity: 1,
       unitPrice: prod.default_price || 0,
       selected: true,
+      extra: sourceMode === 'INTERNAL_DOCUMENT',
     };
 
     setLineItems([...lineItems, newItem]);
@@ -406,6 +408,7 @@ export default function SaleReportNew() {
 
   // Calculations
   const activeItems = lineItems.filter((it) => it.selected);
+  const showRemove = sourceMode === 'DIRECT_EXTERNAL' || lineItems.some((it) => it.extra);
   const subtotal = activeItems.reduce((sum, it) => {
     const q = Number(it.quantity) || 0;
     const p = Number(it.unitPrice) || 0;
@@ -914,12 +917,12 @@ export default function SaleReportNew() {
             <span className="text-xs text-subtle">({activeItems.length} items included)</span>
           </div>
 
-          {/* Direct Product Picker for Case 2 */}
-          {sourceMode === 'DIRECT_EXTERNAL' && (
+          {/* Product picker: Case 2 adds every line; with a document, it adds products that are not on it */}
+          {(sourceMode === 'DIRECT_EXTERNAL' || Boolean(selectedDocId) || isEditing) && (
             <div className="relative w-full sm:w-80">
               <input
                 type="text"
-                placeholder="Search catalogue by part # or name to add..."
+                placeholder={sourceMode === 'DIRECT_EXTERNAL' ? 'Search catalogue by part # or name to add...' : 'Add another product (not on the document)...'}
                 value={productSearchQuery}
                 onChange={(e) => handleProductSearch(e.target.value)}
                 className="ts-fi"
@@ -974,7 +977,7 @@ export default function SaleReportNew() {
                 <th className="ts-r">Sale Qty</th>
                 <th className="ts-r">Price (₹)</th>
                 <th className="ts-r">Total (₹)</th>
-                {sourceMode === 'DIRECT_EXTERNAL' && <th></th>}
+                {showRemove && <th></th>}
               </tr>
             </thead>
             <tbody>
@@ -1053,13 +1056,13 @@ export default function SaleReportNew() {
                       {sourceMode === 'INTERNAL_DOCUMENT' && (
                         <>
                           <td className="px-3 py-3 text-right font-mono text-subtle">
-                            {it.originalQty}
+                            {it.extra ? <span className="ts-st ts-tone-warn" title="Not on the quotation, PO or PI">Extra</span> : it.originalQty}
                           </td>
                           <td className="px-3 py-3 text-right font-mono text-subtle">
-                            {it.previouslySoldQty || 0}
+                            {it.extra ? '—' : it.previouslySoldQty || 0}
                           </td>
                           <td className="px-3 py-3 text-right font-mono font-semibold text-fg">
-                            {it.remainingQty}
+                            {it.extra ? '—' : it.remainingQty}
                           </td>
                         </>
                       )}
@@ -1117,16 +1120,16 @@ export default function SaleReportNew() {
                       <td className="px-3 py-3 text-right font-mono font-semibold text-fg whitespace-nowrap">
                         {formatINR(lineTotal)}
                       </td>
-                      {sourceMode === 'DIRECT_EXTERNAL' && (
+                      {showRemove && (
                         <td className="px-3 py-3 text-center">
-                          <button
+                          {(sourceMode === 'DIRECT_EXTERNAL' || it.extra) && <button
                             type="button"
                             onClick={() => handleRemoveLineItem(it.id)}
                             className="text-faint hover:text-bad transition-colors p-1"
                             title="Remove item"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </button>}
                         </td>
                       )}
                     </tr>

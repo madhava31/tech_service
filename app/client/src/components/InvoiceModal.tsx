@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type QuotationItem, type QuotationPo, type Warehouse } from '../api';
+import { api, type Product, type QuotationItem, type QuotationPo, type Warehouse } from '../api';
 import { showToast } from '../lib/savePdf';
 import { PaymentDueField, addDays } from './PaymentDueField';
 
@@ -17,6 +17,8 @@ import { PaymentDueField, addDays } from './PaymentDueField';
  */
 type StockRow = { tracked: boolean; on_hand: number; available: number; already_sent?: number; sent_by?: string; serials?: { id: number; serial_number: string; held_by?: string | null }[]; po_serial_ids?: number[]; po_serials_missing?: string[] };
 type Row = { id: number; checked: boolean; qty: string };
+/** A product that is not on the quotation or the PO, added to this invoice. */
+type Extra = { product_id: number; part_no: string; description: string; qty: string; price: string };
 const q3 = (n: number) => Math.round(n * 1000) / 1000;
 export function InvoiceModal({
   quotationId,
@@ -101,6 +103,24 @@ export function InvoiceModal({
   const [picks, setPicks] = useState<Record<number, number[]>>({});
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Products that are not on the quotation: the catalogue is loaded when the user starts searching.
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [catalogue, setCatalogue] = useState<Product[] | null>(null);
+  const [extraSearch, setExtraSearch] = useState('');
+  const findProducts = (text: string) => {
+    setExtraSearch(text);
+    if (!catalogue) api.products.list().then(setCatalogue).catch(() => setCatalogue([]));
+  };
+  const extraMatches = (() => {
+    const q = extraSearch.trim().toLowerCase();
+    if (!q || !catalogue) return [];
+    return catalogue.filter((p) => !extras.some((x) => x.product_id === p.id) && (p.part_no.toLowerCase().includes(q) || p.description.toLowerCase().includes(q))).slice(0, 8);
+  })();
+  const addExtra = (p: Product) => {
+    setExtras((prev) => [...prev, { product_id: p.id, part_no: p.part_no, description: p.description, qty: '1', price: p.default_price ? String(p.default_price) : '' }]);
+    setExtraSearch('');
+  };
+  const setExtra = (id: number, patch: Partial<Extra>) => setExtras((prev) => prev.map((x) => (x.product_id === id ? { ...x, ...patch } : x)));
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -192,7 +212,9 @@ export function InvoiceModal({
     if (!dueDate) return setError('Enter the payment due date.');
     if (dueDate < invoiceDate) return setError('The payment due date cannot be before the invoice date.');
     if (pos.length > 0 && !po) return setError('Choose the PO this invoice is against.');
-    if (chosen.length === 0) return setError('Tick at least one item on this invoice.');
+    if (chosen.length === 0 && extras.length === 0) return setError('Tick at least one item on this invoice, or add a product.');
+    const badExtra = extras.find((x) => !(Number(x.qty) > 0) || x.price === '' || !(Number(x.price) >= 0));
+    if (badExtra) return setError(`${badExtra.part_no}: enter a quantity above 0 and a price.`);
     if (chosen.some((r) => !(Number(r.qty) > 0))) return setError('Every ticked item needs a quantity above 0.');
     // Stock: items linked to a product leave the warehouse, so there must be enough there.
     const tracked = chosen.filter((r) => stock?.[r.id]?.tracked);
@@ -221,6 +243,7 @@ export function InvoiceModal({
         quotation_po_id: po ? po.id : undefined,
         notes: notes.trim() || undefined,
         items: chosen.map((r) => ({ quotation_item_id: r.id, qty: Number(r.qty) })),
+        ...(extras.length ? { extra_items: extras.map((x) => ({ product_id: x.product_id, qty: Number(x.qty), unit_price: Number(x.price) })) } : {}),
         serials: Object.fromEntries(chosen.filter((r) => serialsNeeded(r.id, r.qty) > 0).map((r) => [r.id, picks[r.id] || []])),
       });
       const out = res?.stock?.deducted ? ` ${res.stock.deducted} ${res.stock.deducted === 1 ? 'item' : 'items'} taken out of ${res.stock.warehouse}.` : '';
@@ -231,14 +254,17 @@ export function InvoiceModal({
         number: invoiceNumber.trim(),
         poNumber: res?.po_number ?? po?.po_number ?? null,
         warehouse: wh,
-        lines: lines.map((it) => {
-          const id = it.id as number;
-          const r = rows.find((x) => x.id === id);
-          const sent = r?.checked ? Number(r.qty) || 0 : 0;
-          const st = stock?.[id];
-          const leaves = Math.max(0, sent - (st?.already_sent || 0));
-          return { label: it.part_no || it.description || 'Item', sent, pending: q3(Math.max(0, leftOf(it) - sent)), stockLeft: st?.tracked ? q3(st.available - leaves) : null };
-        }),
+        lines: [
+          ...lines.map((it) => {
+            const id = it.id as number;
+            const r = rows.find((x) => x.id === id);
+            const sent = r?.checked ? Number(r.qty) || 0 : 0;
+            const st = stock?.[id];
+            const leaves = Math.max(0, sent - (st?.already_sent || 0));
+            return { label: it.part_no || it.description || 'Item', sent, pending: q3(Math.max(0, leftOf(it) - sent)), stockLeft: st?.tracked ? q3(st.available - leaves) : null };
+          }),
+          ...extras.map((x) => ({ label: `${x.part_no} (not on quotation)`, sent: Number(x.qty), pending: 0, stockLeft: null })),
+        ],
       });
       onSaved();
     } catch (err) {
@@ -422,6 +448,41 @@ export function InvoiceModal({
                   </label>
                 );
               })}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <b className="text-[13px] text-fg">Add a product that is not on the quotation or PO</b>
+          <div className="relative mt-2">
+            <input className="ts-fi" value={extraSearch} onChange={(e) => findProducts(e.target.value)} placeholder="Search the catalogue by part number or name…" aria-label="Search a product to add" />
+            {extraSearch.trim() && (
+              <div className="absolute z-20 top-full left-0 right-0 mt-1 bg-surface border border-line2 rounded-lg shadow-card max-h-60 overflow-y-auto">
+                {!catalogue ? <p className="m-0 px-3 py-2 text-[12.5px] text-subtle">Loading…</p> : extraMatches.length === 0 ? <p className="m-0 px-3 py-2 text-[12.5px] text-subtle">No product found.</p> : extraMatches.map((p) => (
+                  <button key={p.id} type="button" onClick={() => addExtra(p)} className="w-full text-left px-3 py-2 text-[12.5px] text-fg hover:bg-tile border-b border-line2 last:border-b-0">
+                    <b className="font-mono">{p.part_no}</b> <span className="text-subtle">{p.description}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {extras.length > 0 && (
+            <div className="flex flex-col gap-1.5 mt-2">
+              {extras.map((x) => (
+                <div key={x.product_id} className="flex items-center gap-3 rounded-lg border border-line2 bg-surface px-3 py-2">
+                  <span className="flex-1 min-w-0 text-[13px]">
+                    <b className="text-fg">{x.part_no}</b> <span className="text-subtle">{x.description}</span>
+                    <small className="block text-[11.5px] text-subtle">Not on the quotation · leaves stock from the warehouse above</small>
+                  </span>
+                  <span className="shrink-0" style={{ width: 80 }}>
+                    <input type="number" min="0" step="any" className="ts-fi !py-1.5" aria-label={`Quantity of ${x.part_no}`} placeholder="Qty" value={x.qty} onChange={(e) => setExtra(x.product_id, { qty: e.target.value })} />
+                  </span>
+                  <span className="shrink-0" style={{ width: 110 }}>
+                    <input type="number" min="0" step="0.01" className="ts-fi !py-1.5" aria-label={`Unit price of ${x.part_no}`} placeholder="Price ₹" value={x.price} onChange={(e) => setExtra(x.product_id, { price: e.target.value })} />
+                  </span>
+                  <button type="button" className="ts-btn ts-ghost ts-xs !px-2.5" aria-label={`Remove ${x.part_no}`} onClick={() => setExtras((prev) => prev.filter((y) => y.product_id !== x.product_id))}>×</button>
+                </div>
+              ))}
             </div>
           )}
         </div>

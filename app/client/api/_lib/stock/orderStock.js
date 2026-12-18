@@ -17,6 +17,7 @@
 // Only documents with stock_tracked = TRUE count, so older papers saved before this never move stock afterwards.
 import db from '../db/index.js';
 import { missingColumns } from '../db/schemaGuard.js';
+import { extrasReady } from '../quotations/invoiceExtras.js';
 import { recordStockOut, recordStockIn } from '../inventory/service.js';
 
 export const REF = {
@@ -115,17 +116,26 @@ async function dcSent(where, params) {
 }
 
 async function invoiced(quotationId) {
+  // With migration 034 the invoice's extra products (not on the quotation) count too.
+  const extra = (await extrasReady())
+    ? `UNION ALL
+       SELECT x.product_id, x.qty
+         FROM quotation_invoice_extra_item x JOIN quotation_invoice i ON i.id = x.quotation_invoice_id
+        WHERE i.quotation_id = ? AND i.stock_tracked AND x.product_id IS NOT NULL`
+    : '';
   return toMap(
     await db
       .prepare(
-        `SELECT qi.product_id, SUM(ii.qty)::float8 AS qty
-           FROM quotation_invoice_item ii
-           JOIN quotation_invoice i ON i.id = ii.quotation_invoice_id
-           JOIN quotation_item qi ON qi.id = ii.quotation_item_id
-          WHERE i.quotation_id = ? AND i.stock_tracked AND qi.product_id IS NOT NULL
-          GROUP BY qi.product_id`
+        `SELECT product_id, SUM(qty)::float8 AS qty FROM (
+           SELECT qi.product_id, ii.qty
+             FROM quotation_invoice_item ii
+             JOIN quotation_invoice i ON i.id = ii.quotation_invoice_id
+             JOIN quotation_item qi ON qi.id = ii.quotation_item_id
+            WHERE i.quotation_id = ? AND i.stock_tracked AND qi.product_id IS NOT NULL
+           ${extra}
+         ) t GROUP BY product_id`
       )
-      .all(quotationId)
+      .all(...(extra ? [quotationId, quotationId] : [quotationId]))
   );
 }
 

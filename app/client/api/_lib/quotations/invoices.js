@@ -14,6 +14,7 @@ import { todayIST } from '../inventory/movementReport.js';
 import { SerialError, serialsReady, trackedProducts, planInvoiceSerials, assignInvoiceSerials, releaseInvoiceSerials, serialsInStock } from '../inventory/serials.js';
 import { addInvoiceReport, removeInvoiceReport } from '../sales/invoiceReports.js';
 import { poSerialsReady, assertNotHeldElsewhere, releaseHoldsOfSerials } from './poSerials.js';
+import { ExtraItemError, extrasReady, parseExtraItems, extraItemsOf, saveExtraItems } from './invoiceExtras.js';
 
 export const INVOICE_COLUMNS = {
   quotation_invoice: ['id', 'quotation_id', 'invoice_number', 'invoice_date', 'payment_due_date', 'notes', 'created_by_user_id', 'created_at'],
@@ -108,10 +109,19 @@ export function parseInvoiceRequest(body, validItemIds, { dueDays = 30, today = 
     if (!Number.isInteger(poId) || poId <= 0) throw new InvoiceRequestError('Choose a valid PO');
   }
 
-  if (!Array.isArray(body.items) || body.items.length === 0) throw new InvoiceRequestError('Select at least one item on this invoice');
-  if (body.items.length > 500) throw new InvoiceRequestError('Too many items');
+  // Products that are not on the quotation or the PO (migration 034).
+  let extraItems;
+  try {
+    extraItems = parseExtraItems(body.extra_items);
+  } catch (err) {
+    if (err instanceof ExtraItemError) throw new InvoiceRequestError(err.message, err.status);
+    throw err;
+  }
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  if (rawItems.length === 0 && extraItems.length === 0) throw new InvoiceRequestError('Select at least one item on this invoice');
+  if (rawItems.length > 500) throw new InvoiceRequestError('Too many items');
   const seen = new Set();
-  const items = body.items.map((it) => {
+  const items = rawItems.map((it) => {
     const id = Number(it?.quotation_item_id);
     const qty = Number(it?.qty);
     if (!Number.isInteger(id) || !validItemIds.has(id)) throw new InvoiceRequestError('One of the items does not belong to this quotation');
@@ -121,7 +131,7 @@ export function parseInvoiceRequest(body, validItemIds, { dueDays = 30, today = 
     if (qty > 1e7) throw new InvoiceRequestError('A quantity is too large');
     return { quotation_item_id: id, qty };
   });
-  return { invoice_number: number, invoice_date: invoiceDate, payment_due_date: dueDate, notes, warehouse_id: warehouseId, quotation_po_id: poId, items };
+  return { invoice_number: number, invoice_date: invoiceDate, payment_due_date: dueDate, notes, warehouse_id: warehouseId, quotation_po_id: poId, items, extra_items: extraItems };
 }
 
 /**
@@ -252,12 +262,14 @@ export async function listInvoices(req, res) {
         console.error('[invoices] could not read the stock movements:', err?.message);
       }
     }
+    const extras = await extraItemsOf(invoices.map((i) => Number(i.id)));
     res.json({
       quoted_items: quotedCount,
       invoices: invoices.map((inv) => {
         const mine = items.filter((i) => i.quotation_invoice_id === inv.id);
         const stock = moves.filter((m) => String(m.reference_id) === String(inv.id)).map((m) => ({ product_id: m.product_id, part_no: m.part_no, qty: m.qty, warehouse_name: m.warehouse_name, in_stock_now: Number(m.in_stock_now) }));
-        return { ...inv, quotation_po_id: inv.quotation_po_id ?? null, po_number: inv.po_number ?? null, invoiced_items: mine.length, items: mine, stock_movements: stock };
+        const extra = extras.get(Number(inv.id)) || [];
+        return { ...inv, quotation_po_id: inv.quotation_po_id ?? null, po_number: inv.po_number ?? null, invoiced_items: mine.length + extra.length, items: mine, extra_items: extra, stock_movements: stock };
       }),
     });
   } catch (err) {
@@ -280,6 +292,22 @@ export async function createInvoice(req, res) {
     } catch (err) {
       if (err instanceof InvoiceRequestError) return res.status(err.status).json({ error: err.message });
       throw err;
+    }
+
+    // Extra products (not on the quotation or the PO): they must exist, and products kept by serial number go on the quotation.
+    let extras = [];
+    if (parsed.extra_items.length) {
+      if (!(await extrasReady())) return res.status(503).json({ error: 'Adding products that are not on the quotation needs a database update (migration 034). Ask your administrator to run it.', code: 'MIGRATION_REQUIRED' });
+      const ids = parsed.extra_items.map((x) => x.product_id);
+      const prods = new Map((await db.prepare(`SELECT id, part_no, description FROM product WHERE id = ANY(?::int[])`).all(`{${ids.join(',')}}`)).map((p) => [Number(p.id), p]));
+      const missing = ids.find((pid) => !prods.has(pid));
+      if (missing) return res.status(400).json({ error: 'One of the extra products no longer exists. Choose it again.' });
+      const serial = [...(await trackedProducts(ids)).keys()];
+      if (serial.length) {
+        const p = prods.get(Number(serial[0]));
+        return res.status(400).json({ error: `${p?.part_no || p?.description || 'A product'} is kept by serial number: add it to the quotation instead, so its serial numbers can be picked.` });
+      }
+      extras = parsed.extra_items.map((x) => ({ ...x, part_no: prods.get(x.product_id).part_no, description: prods.get(x.product_id).description }));
     }
 
     // Not more than was ordered: the PO quantities (or the quoted ones), minus earlier invoices.
@@ -327,7 +355,11 @@ export async function createInvoice(req, res) {
     // Migration 024: the goods leave once for the whole order. A delivery challan (or a sale report) that already sent
     // them means this invoice takes out only the rest (often nothing).
     const orderRule = await dcStockReady();
-    const billed = plan.deduct; // every stock line on this invoice, whether or not it still has to leave
+    const billed = plan.deduct; // every stock line of the quotation on this invoice, whether or not it still has to leave
+    if (extras.length) {
+      if (!orderRule) return res.status(503).json({ error: 'Adding products that are not on the quotation needs a database update (migration 024).', code: 'MIGRATION_REQUIRED' });
+      plan = { ...plan, deduct: [...plan.deduct, ...extras.map((x) => ({ quotation_item_id: null, product_id: x.product_id, qty: x.qty }))] };
+    }
     if (orderRule && plan.deduct.length) {
       const byProduct = new Map();
       for (const d of plan.deduct) byProduct.set(d.product_id, (byProduct.get(d.product_id) || 0) + d.qty);
@@ -380,6 +412,7 @@ export async function createInvoice(req, res) {
         const newId = info.lastInsertRowid;
         const insertItem = db.prepare(`INSERT INTO quotation_invoice_item (quotation_invoice_id, quotation_item_id, qty) VALUES (?, ?, ?)`);
         for (const it of parsed.items) await insertItem.run(newId, it.quotation_item_id, it.qty);
+        if (extras.length) await saveExtraItems(newId, extras);
         // All or nothing: if a stock out fails, the invoice is not saved either.
         if (orderRule) {
           await db.prepare(`UPDATE quotation_invoice SET stock_tracked = TRUE WHERE id = ?`).run(newId);
@@ -425,7 +458,7 @@ export async function createInvoice(req, res) {
       quotation_po_id: po ? Number(po.id) : null,
       po_number: po?.po_number ?? null,
       payment_due_date: parsed.payment_due_date,
-      invoiced_items: parsed.items.length,
+      invoiced_items: parsed.items.length + extras.length,
       stock: { warehouse: warehouse?.name || null, deducted: plan.deduct.length, untracked: plan.untracked.length },
     });
   } catch (err) {

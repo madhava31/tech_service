@@ -710,7 +710,7 @@ It cannot be undone.`)) return;
                   </button>
                 </div>
                 <div className="mt-1.5 text-[12.5px] text-subtle">
-                  {inv.items.map((it) => `${it.part_no || it.description} × ${it.qty}`).join('  ·  ')}
+                  {[...inv.items.map((it) => `${it.part_no || it.description} × ${it.qty}`), ...(inv.extra_items || []).map((x) => `${x.part_no || x.description} × ${x.qty} (not on quotation)`)].join('  ·  ')}
                 </div>
                 {(inv.stock_movements || []).length > 0 && (
                   <div className="mt-1 text-[12px] text-subtle">

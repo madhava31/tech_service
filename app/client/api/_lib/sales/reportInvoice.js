@@ -6,6 +6,7 @@
 import db from '../db/index.js';
 import { invoicesReady, addDays } from '../quotations/invoices.js';
 import { isInvoiceReport } from './invoiceReports.js';
+import { extrasReady, saveExtraItems } from '../quotations/invoiceExtras.js';
 
 const noteFor = (reportNumber) => `Created automatically from sale report ${reportNumber}.`;
 const isoDay = (v) => String(v instanceof Date ? v.toISOString() : v).slice(0, 10);
@@ -31,9 +32,9 @@ export function nameOverlap(a, b) {
  * description, quantity }]. The item of a report line is found by, in order: the same product; the same part number
  * (ignoring capitals, spaces, dashes); a part number that extends the other (WBALWA1038 and WBALWA1038-PK50); the same name
  * without the pack size; the line whose name shares most words (at least 60%, and at least 3 words). A report line that
- * matches nothing is skipped. Returns [{ quotation_item_id, qty }].
+ * matches nothing is skipped (and added to `unmatched` when it is given). Returns [{ quotation_item_id, qty }].
  */
-export function allocateToLines(lines, items) {
+export function allocateToLines(lines, items, unmatched = null) {
   const left = new Map();
   const out = new Map();
   const add = (id, q) => out.set(id, (out.get(id) || 0) + q);
@@ -68,7 +69,7 @@ export function allocateToLines(lines, items) {
     let need = Number(it.quantity);
     if (!(need > 0)) continue;
     const mine = findLines(it);
-    if (!mine.length) continue;
+    if (!mine.length) { if (unmatched) unmatched.push(it); continue; }
     for (const l of mine) {
       if (need <= 1e-9) break;
       const cap = left.has(l.id) ? left.get(l.id) : Number(l.qty) || 0;
@@ -118,13 +119,25 @@ export async function syncReportInvoice(reportId, { dryRun = false } = {}) {
         .get(...[qid, number, ...(mine ? [mine.id] : [])]);
       if (clash) return null; // someone recorded that invoice by hand: keep it
       const lines = await db.prepare(`SELECT id, product_id, part_no, description, qty FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(qid);
-      const items = allocateToLines(lines, await db.prepare(`SELECT product_id, part_number_snapshot AS part_no, description_snapshot AS description, quantity FROM sale_report_item WHERE sale_report_id = ?`).all(rep.id));
+      // A product the quotation does not have becomes an extra product of the invoice (migration 034).
+      const unmatched = [];
+      const items = allocateToLines(
+        lines,
+        await db.prepare(`SELECT product_id, part_number_snapshot AS part_no, description_snapshot AS description, quantity, unit_price::float8 AS unit_price FROM sale_report_item WHERE sale_report_id = ?`).all(rep.id),
+        unmatched
+      );
       if (!items.length) return null;
+      const withExtras = await extrasReady();
+      const extras = withExtras
+        ? unmatched.filter((x) => Number(x.product_id) > 0 && Number(x.quantity) > 0).map((x) => ({ product_id: Number(x.product_id), part_no: x.part_no, description: x.description, qty: Number(x.quantity), unit_price: Number(x.unit_price) || 0 }))
+        : [];
       if (dryRun) {
         const same = mine ? await db.prepare(`SELECT quotation_item_id, qty FROM quotation_invoice_item WHERE quotation_invoice_id = ? ORDER BY quotation_item_id`).all(mine.id) : [];
+        const sameExtra = mine && withExtras ? await db.prepare(`SELECT product_id, qty FROM quotation_invoice_extra_item WHERE quotation_invoice_id = ?`).all(mine.id) : [];
         const key = (l) => l.map((x) => `${x.quotation_item_id}:${Number(x.qty)}`).sort().join(',');
-        if (mine && key(same) === key(items) && !linkTo) return null; // already up to date
-        return { report_id: Number(rep.id), report_number: rep.report_number, quotation_id: qid, invoice_number: number, action: mine ? 'update' : 'create', link_report: !!linkTo, items };
+        const keyX = (l) => l.map((x) => `${x.product_id}:${Number(x.qty)}`).sort().join(',');
+        if (mine && key(same) === key(items) && keyX(sameExtra) === keyX(extras) && !linkTo) return null; // already up to date
+        return { report_id: Number(rep.id), report_number: rep.report_number, quotation_id: qid, invoice_number: number, action: mine ? 'update' : 'create', link_report: !!linkTo, items, extra_items: extras };
       }
       if (linkTo) await db.prepare(`UPDATE sale_report SET source_quotation_id = ? WHERE id = ? AND source_quotation_id IS NULL`).run(qid, rep.id);
       const day = isoDay(rep.sale_date);
@@ -135,6 +148,7 @@ export async function syncReportInvoice(reportId, { dryRun = false } = {}) {
         invoiceId = Number(mine.id);
         await db.prepare(`UPDATE quotation_invoice SET invoice_number = ?, invoice_date = ?, payment_due_date = ? WHERE id = ?`).run(number, day, due, invoiceId);
         await db.prepare(`DELETE FROM quotation_invoice_item WHERE quotation_invoice_id = ?`).run(invoiceId);
+        if (withExtras) await db.prepare(`DELETE FROM quotation_invoice_extra_item WHERE quotation_invoice_id = ?`).run(invoiceId);
       } else {
         const info = await db
           .prepare(`INSERT INTO quotation_invoice (quotation_id, invoice_number, invoice_date, payment_due_date, notes, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`)
@@ -144,6 +158,7 @@ export async function syncReportInvoice(reportId, { dryRun = false } = {}) {
       for (const it of items) {
         await db.prepare(`INSERT INTO quotation_invoice_item (quotation_invoice_id, quotation_item_id, qty) VALUES (?, ?, ?)`).run(invoiceId, it.quotation_item_id, it.qty);
       }
+      if (extras.length) await saveExtraItems(invoiceId, extras);
       // The quotation has been sold: it moves to Invoiced (stage follows an accepted quotation).
       if (['draft', 'sent', 'negotiation'].includes(quotation.status)) {
         await db.prepare(`UPDATE quotation SET status = 'accepted' WHERE id = ?`).run(qid);
