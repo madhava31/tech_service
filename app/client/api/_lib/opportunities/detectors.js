@@ -1,5 +1,6 @@
 import { classifyHealthStatus, HEALTH_LABELS } from '../routes/companies.js';
-import { CUSTOMER_ORDERS } from '../customers/orders.js';
+import { CUSTOMER_ORDERS, CUSTOMER_SALE_LINES } from '../customers/orders.js';
+// Every detector reads the imported history (sales_record) together with the ERP's own confirmed sale reports.
 
 const CROSS_SELL_MIN_ANCHOR_PURCHASES = 3;
 const CROSS_SELL_STRONG_ANCHOR_PURCHASES = 5;
@@ -10,7 +11,7 @@ const STALE_AWAITING_RESPONSE_DAYS = 14;
 const HIGH_VALUE_QUOTATION_MULTIPLIER = 1.5; // same relative-multiplier convention as Customer Health's "Strong"
 const MULTIPLE_UNCONVERTED_THRESHOLD = 2;
 
-// sales_record only has a free-text company_name (not always FK-linked), so every detector below
+// The sales have only a free-text company_name (not always FK-linked), so every detector below
 // resolves company_id via this single shared lookup rather than each re-implementing the join.
 async function resolveCompanyIds(db, names) {
   if (names.length === 0) return new Map();
@@ -81,15 +82,15 @@ export async function detectCrossSell(db) {
     .prepare(
       `WITH anchors AS (
          SELECT company_name, part_no, COUNT(*) AS purchase_count, MAX(product_description) AS anchor_desc
-         FROM sales_record WHERE needs_review = 0 AND part_no IS NOT NULL
+         FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0 AND part_no IS NOT NULL
          GROUP BY company_name, part_no
          HAVING COUNT(*) >= ?
        ),
        part_buyers AS (
-         SELECT DISTINCT company_name, part_no FROM sales_record WHERE needs_review = 0 AND part_no IS NOT NULL
+         SELECT DISTINCT company_name, part_no FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0 AND part_no IS NOT NULL
        ),
        part_desc AS (
-         SELECT part_no, MAX(product_description) AS description FROM sales_record WHERE needs_review = 0 GROUP BY part_no
+         SELECT part_no, MAX(product_description) AS description FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0 GROUP BY part_no
        )
        SELECT
          a.company_name, a.part_no AS anchor_part, a.anchor_desc, a.purchase_count,
@@ -209,7 +210,7 @@ export async function detectHighValue(db, precomputedStats) {
 
   // Trend: average order value in the trailing 6 months vs the prior 6 months. Calendar-relative to
   // CURRENT_DATE, consistent with every other date-based feature in this app — see Step 6.3 plan for
-  // the known limitation that this will find nothing while sales_record only holds 2024 data.
+  // it finds something once a customer has bought in both halves of the last 12 months.
   const trendRows = await db
     .prepare(
       `SELECT company_name,
@@ -217,7 +218,7 @@ export async function detectHighValue(db, precomputedStats) {
          COUNT(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '6 months' THEN 1 END) AS recent_count,
          SUM(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '12 months' AND sale_date < CURRENT_DATE - INTERVAL '6 months' THEN total_amount ELSE 0 END) AS prior_total,
          COUNT(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '12 months' AND sale_date < CURRENT_DATE - INTERVAL '6 months' THEN 1 END) AS prior_count
-       FROM sales_record WHERE needs_review = 0
+       FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0
        GROUP BY company_name
        HAVING COUNT(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '6 months' THEN 1 END) > 0
           AND COUNT(CASE WHEN sale_date >= CURRENT_DATE - INTERVAL '12 months' AND sale_date < CURRENT_DATE - INTERVAL '6 months' THEN 1 END) > 0`

@@ -6,6 +6,14 @@ import { Pagination } from '../components/Pagination';
 
 const PAGE_SIZE = 20;
 
+/** Why a kind of opportunity can be missing: each needs enough sales history. */
+const EMPTY_REASON: Record<OpportunityType, string> = {
+  cross_sell: 'No cross-sell found yet. It needs a customer who bought the same part at least 3 times, and at least 2 other customers who bought that part and another one.',
+  at_risk: 'No customer at risk. A customer shows here when their last purchase is close to, or past, the lapse period set in Settings (12 months by default).',
+  high_value: 'No high-value account found yet. It needs customers whose total business is well above average with no open quotation, or whose order value rose over the last 6 months.',
+  quotation_conversion: 'No quotation waiting to convert.',
+};
+
 const TYPE_LABELS: Record<OpportunityType, string> = {
   cross_sell: 'Cross-Sell',
   at_risk: 'Customer At-Risk',
@@ -216,7 +224,7 @@ export default function Opportunities() {
                 <option value="">All Types</option>
                 {Object.entries(TYPE_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
-                    {label}
+                    {label} ({data.filter((o) => o.type === k && (!priorityFilter || o.priority === priorityFilter)).length})
                   </option>
                 ))}
               </select>
@@ -226,9 +234,11 @@ export default function Opportunities() {
                 className="ts-fi ts-sel"
               >
                 <option value="">All Priorities</option>
-                <option value="high">High Priority</option>
-                <option value="medium">Medium Priority</option>
-                <option value="low">Low Priority</option>
+                {(['high', 'medium', 'low'] as const).map((p) => (
+                  <option key={p} value={p}>
+                    {p[0].toUpperCase() + p.slice(1)} Priority ({data.filter((o) => o.priority === p && (!typeFilter || o.type === typeFilter)).length})
+                  </option>
+                ))}
               </select>
             </div>
             <span className="ts-showing ts-muted">
@@ -297,7 +307,9 @@ export default function Opportunities() {
             })}
             {filtered.length === 0 && (
               <div className="col-span-full p-8 text-center bg-surface2 border border-line2 rounded-[14px] text-subtle text-[13px]">
-                No matching opportunities found.
+                {typeFilter && !data.some((o) => o.type === typeFilter)
+                  ? EMPTY_REASON[typeFilter as OpportunityType]
+                  : 'No matching opportunities found.'}
               </div>
             )}
           </div>
