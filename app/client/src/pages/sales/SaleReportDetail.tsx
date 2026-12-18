@@ -46,12 +46,12 @@ function formatDateTime(d: string | null | undefined) {
   });
 }
 
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status, stockNote }: { status: string; stockNote?: string }) {
   if (status === 'CONFIRMED') {
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-goodbg text-good border border-goodbg rounded-lg text-xs font-semibold">
         <span className="w-2 h-2 rounded-full bg-good" />
-        Confirmed (Stock Deducted)
+        Confirmed ({stockNote || 'Stock Deducted'})
       </span>
     );
   }
@@ -183,6 +183,8 @@ export default function SaleReportDetail() {
 
   // Case 3 (and reports made before stock was tracked): confirming never takes the goods out of stock.
   const noStock = report.stock_tracked === false;
+  // Made from an invoice: the invoice took the goods out of stock, so the report does not take them again.
+  const fromInvoice = Boolean(report.from_invoice);
   const confirmLabel = noStock ? 'Confirm sale (no stock out)' : 'Confirm & Stock OUT';
 
   return (
@@ -201,7 +203,7 @@ export default function SaleReportDetail() {
               <h1 className="ts-title ts-title-sm font-mono">
                 {report.report_number}
               </h1>
-              <StatusBadge status={report.status} />
+              <StatusBadge status={report.status} stockNote={fromInvoice ? 'stock out by the invoice' : noStock ? 'no stock out' : undefined} />
             </div>
             <p className="ts-muted m-0 mt-1.5 text-[14px]">
               Created on {formatDate(report.sale_date)} by {report.created_by_username || 'Staff'}
@@ -280,10 +282,12 @@ export default function SaleReportDetail() {
         <div className="ts-okbox flex items-start gap-3.5">
           <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-good" />
           <div className="space-y-1">
-            <p className="font-semibold text-fg">{noStock ? 'Sale Confirmed · No Stock Out' : 'Stock Outward Completed & Audited'}</p>
+            <p className="font-semibold text-fg">{fromInvoice ? 'Sale Confirmed · Stock out by the invoice' : noStock ? 'Sale Confirmed · No Stock Out' : 'Stock Outward Completed & Audited'}</p>
             <p className="text-[13px] text-good opacity-80">
               This Sale Report was confirmed on {formatDateTime(report.confirmed_at)} by {report.confirmed_by_username || 'Staff'}.{' '}
-              {noStock ? (
+              {fromInvoice ? (
+                <>It was made from invoice {report.invoice_number}. The goods left the warehouse with that invoice, so this report does not take them out again.</>
+              ) : noStock ? (
                 <>No stock was taken out of the warehouse for it.</>
               ) : (
                 <>Physical stock has been deducted from <strong>{report.warehouse_name} ({report.warehouse_code})</strong>.</>
@@ -365,7 +369,7 @@ export default function SaleReportDetail() {
               <span className="text-subtle">Source Type:</span>
               <span className="font-medium text-fg">
                 {report.source_type === 'INTERNAL_DOCUMENT' ? 'Internal Document' : 'Direct External'}
-                {noStock && ' · No stock out'}
+                {fromInvoice ? ' · Stock out by the invoice' : noStock ? ' · No stock out' : ''}
               </span>
             </div>
             <div className="flex justify-between">
@@ -516,7 +520,11 @@ export default function SaleReportDetail() {
         {report.status === 'CONFIRMED' ? (
           <div className="space-y-3">
             <p className="text-xs text-subtle">
-              The following inventory ledger records were atomically created for this sale:
+              {fromInvoice
+                ? `The products of this sale. Their stock left with invoice ${report.invoice_number}:`
+                : noStock
+                  ? 'The products of this sale (no stock was taken out for it):'
+                  : 'The following inventory ledger records were atomically created for this sale:'}
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {report.items.map((it) => (
@@ -534,7 +542,7 @@ export default function SaleReportDetail() {
                     <p className="text-[11px] text-subtle line-clamp-1">{it.description_snapshot}</p>
                     <span className="inline-flex items-center gap-1 text-[11px] font-mono text-good">
                       <span className="w-1.5 h-1.5 rounded-full bg-good" />
-                      Sold: -{it.quantity} {it.unit || 'Nos'}
+                      Sold: {it.quantity} {it.unit || 'Nos'}
                     </span>
                   </div>
 
@@ -548,7 +556,7 @@ export default function SaleReportDetail() {
                       </>
                     ) : (
                       <span className="text-subtle font-sans text-[11px] block max-w-[180px]">
-                        {noStock ? 'Not taken out of stock' : (report.delivery_challans?.length || 0) > 0 ? 'Taken out by the delivery challan' : 'No stock movement recorded'}
+                        {fromInvoice ? `Taken out by invoice ${report.invoice_number}` : noStock ? 'Not taken out of stock' : (report.delivery_challans?.length || 0) > 0 ? 'Taken out by the delivery challan' : 'No stock movement recorded'}
                       </span>
                     )}
                   </div>

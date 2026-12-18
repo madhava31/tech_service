@@ -8,6 +8,8 @@
 //   Out         STOCK_OUT                    -delta
 //   Returns     RETURN                       delta
 //   Adjustments ADJUSTMENT                   delta (signed)
+//   A removed invoice, challan or sale report puts its stock back: that cancels its Out (OUT_UNDONE), and a voided
+//   receipt cancels its In (IN_UNDONE), so a document entered, removed and entered again counts once.
 //   Transfers   TRANSFER_IN / TRANSFER_OUT   shown as In / Out only when one warehouse is selected; across all
 //                                            warehouses a transfer moves nothing.
 // Opening = stock at the start of the period (the after_on_hand of the last movement before it, per warehouse);
@@ -98,6 +100,10 @@ export function openingFromStock(heldRows, sinceRows) {
   return [...ids].map((id) => ({ product_id: id, opening: r3((held.get(id) || 0) - (since.get(id) || 0)) }));
 }
 
+/** The kind of a movement for the report: removing a document undoes its stock out (or a voided receipt its stock in). */
+const KIND_SQL = `CASE WHEN m.reference_type IN ('QUOTATION_INVOICE_REMOVED', 'DELIVERY_CHALLAN_REMOVED', 'SALE_REPORT_REMOVED') THEN 'OUT_UNDONE'
+                       WHEN m.reference_type = 'STOCK_RECEIPT_VOID' THEN 'IN_UNDONE' ELSE m.movement_type END`;
+
 /** Adds one movement change to a cell { in, out, ret, adj, xfer }. */
 export function addMovement(cell, type, delta, singleWarehouse) {
   const d = Number(delta) || 0;
@@ -112,6 +118,12 @@ export function addMovement(cell, type, delta, singleWarehouse) {
       break;
     case 'RETURN':
       cell.ret += d;
+      break;
+    case 'OUT_UNDONE':
+      cell.out -= d;
+      break;
+    case 'IN_UNDONE':
+      cell.in += d;
       break;
     case 'TRANSFER_IN':
     case 'TRANSFER_OUT':
@@ -144,6 +156,13 @@ export function buildGrid({ products, openingRows, bucketRows, singleWarehouse }
     const key = String(r.bucket);
     if (!cells.has(key)) cells.set(key, emptyCell());
     addMovement(cells.get(key), r.movement_type, r.delta, singleWarehouse);
+  }
+  // An undone Out (or In) from an earlier period or day cannot go below 0 there: the rest shows as an adjustment.
+  for (const cells of byProduct.values()) {
+    for (const c of cells.values()) {
+      if (c.out < 0) { c.adj += -c.out; c.out = 0; }
+      if (c.in < 0) { c.adj += c.in; c.in = 0; }
+    }
   }
   const colTotals = {};
   const grand = { opening: 0, ...emptyCell(), closing: 0 };
@@ -247,11 +266,11 @@ async function loadGrid(period, f, { latestFirst = false } = {}) {
   bWhere.push(...productFilters(f, bp));
   const bucketRows = await db
     .prepare(
-      `SELECT m.product_id, ${bucketExpr} AS bucket, m.movement_type,
+      `SELECT m.product_id, ${bucketExpr} AS bucket, ${KIND_SQL} AS movement_type,
               SUM(m.after_on_hand - m.before_on_hand)::float8 AS delta
          FROM inventory_movement m JOIN product p ON p.id = m.product_id
         WHERE ${bWhere.join(' AND ')}
-        GROUP BY m.product_id, 2, m.movement_type`
+        GROUP BY m.product_id, 2, 3`
     )
     .all(...bp);
 

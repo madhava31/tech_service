@@ -219,3 +219,26 @@ describe('product order', () => {
     assert.deepEqual(byLatestMovement(products, rows, buckets).map((p) => p.part_no), ['D', 'B', 'C', 'E', 'A', 'F']);
   });
 });
+
+test('a removed document cancels its own stock out, so entering it again counts once', async () => {
+  const { buildGrid } = await import('../movementReport.js');
+  const g = buildGrid({
+    products: [{ id: 1 }],
+    openingRows: [{ product_id: 1, opening: 65 }],
+    bucketRows: [
+      { product_id: 1, bucket: '18', movement_type: 'STOCK_OUT', delta: -120 },
+      { product_id: 1, bucket: '18', movement_type: 'OUT_UNDONE', delta: 60 },
+    ],
+    singleWarehouse: false,
+  });
+  const row = g.products ? g.products[0] : g.rows[0];
+  assert.equal(row.totals.out, 60);
+  assert.equal(row.totals.adj, 0);
+  assert.equal(row.closing, 5);
+  // undone on a later day than the out: that day cannot show a negative out
+  const g2 = buildGrid({ products: [{ id: 1 }], openingRows: [{ product_id: 1, opening: 5 }], bucketRows: [{ product_id: 1, bucket: '19', movement_type: 'OUT_UNDONE', delta: 60 }], singleWarehouse: false });
+  const r2 = g2.products ? g2.products[0] : g2.rows[0];
+  assert.equal(r2.totals.out, 0);
+  assert.equal(r2.totals.adj, 60);
+  assert.equal(r2.closing, 65);
+});
