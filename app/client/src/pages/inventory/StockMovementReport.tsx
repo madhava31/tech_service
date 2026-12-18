@@ -7,6 +7,8 @@ import { NO_MAKE } from '../../lib/stockCompanies';
 import { StatementDownloadModal } from '../../components/StatementDownloadModal';
 
 const PAGE_SIZE = 50;
+// The product column stays put while the days scroll: a fixed width, so it never stretches over the numbers.
+const PRODUCT_COL = { width: 240, minWidth: 240, maxWidth: 240 } as const;
 const istToday = () => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
 const shiftMonth = (m: string, by: number) => {
   const d = new Date(`${m}-01T00:00:00Z`);
@@ -257,7 +259,7 @@ export default function StockMovementReport() {
           <table>
             <thead>
               <tr>
-                <th className="ts-stick-l">Product</th>
+                <th className="ts-stick-l" style={PRODUCT_COL}>Product</th>
                 <th className="ts-r">Opening</th>
                 <th className="ts-r">In</th>
                 <th className="ts-r">Out</th>
@@ -273,7 +275,7 @@ export default function StockMovementReport() {
               )}
               {data?.products.map((p) => (
                 <tr key={p.id}>
-                  <td className="ts-stick-l">
+                  <td className="ts-stick-l" style={PRODUCT_COL}>
                     <Link to={`/inventory/stock/${p.id}`} className="font-mono text-[12.5px] text-fg hover:underline">{p.part_no}</Link>
                     <small className="block text-[11.5px] text-subtle max-w-[220px] truncate" title={p.description}>{p.description}</small>
                   </td>
@@ -303,7 +305,7 @@ export default function StockMovementReport() {
             {data && data.products.length > 0 && (
               <tfoot>
                 <tr className="font-semibold">
-                  <td className="ts-stick-l">Total{data.total_products > data.products.length ? ` (all ${data.total_products})` : ''}</td>
+                  <td className="ts-stick-l" style={PRODUCT_COL}>Total{data.total_products > data.products.length ? ` (all ${data.total_products})` : ''}</td>
                   <td className="ts-r">{fmt(data.totals.opening)}</td>
                   <td className="ts-r text-good">{fmt(data.totals.in)}</td>
                   <td className="ts-r text-bad">{fmt(data.totals.out)}</td>
