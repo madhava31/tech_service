@@ -389,7 +389,9 @@ export default function DeliveryChallanForm() {
                         <PartNumberChoice
                           product={productByPart.get(l.part_no.trim().toUpperCase())}
                           printed={l.print_part_no}
-                          onPrint={(t) => updateLine(l.key, { print_part_no: t })}
+                          // The box holds the product's own (old) number once a choice is made, so "old" prints the old number
+                          // even when the new one was typed.
+                          onPrint={(t) => updateLine(l.key, { print_part_no: t, part_no: productByPart.get(l.part_no.trim().toUpperCase())?.part_no ?? l.part_no })}
                           onProduct={(np) => setProducts((prev) => prev.map((p) => (p.id === np.id ? np : p)))}
                         />
                       </td>
