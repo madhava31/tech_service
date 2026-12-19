@@ -1,6 +1,8 @@
 export interface BarDatum {
   label: string;
   sublabel?: string;
+  /** Passed back by onSelect, when the label alone does not identify the row. */
+  id?: string;
   value: number;
 }
 
@@ -12,10 +14,13 @@ export function HorizontalBarChart({
   data,
   color = 'rgb(var(--chart-fill))',
   formatValue = defaultFormat,
+  onSelect,
 }: {
   data: BarDatum[];
   color?: string;
   formatValue?: (n: number) => string;
+  /** Makes each row a button. */
+  onSelect?: (d: BarDatum) => void;
 }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   if (!data || data.length === 0) {
@@ -27,10 +32,12 @@ export function HorizontalBarChart({
       {data.map((d, i) => {
         const percent = Math.min(100, Math.max(4, (d.value / max) * 100));
         const rankStr = String(i + 1).padStart(2, '0');
+        const Row = onSelect ? 'button' : 'div';
         return (
-          <div
+          <Row
             key={i}
-            className="p-2.5 rounded-lg hover:bg-surface transition-colors border border-transparent hover:border-line2"
+            {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(d) } : {})}
+            className={`p-2.5 rounded-lg hover:bg-surface transition-colors border border-transparent hover:border-line2${onSelect ? ' block w-full text-left cursor-pointer' : ''}`}
             title={`${d.label}: ${formatValue(d.value)}`}
           >
             <div className="flex items-center gap-3">
@@ -50,7 +57,7 @@ export function HorizontalBarChart({
                 {d.sublabel && <div className="text-[11px] font-semibold text-subtle mt-1">{d.sublabel}</div>}
               </div>
             </div>
-          </div>
+          </Row>
         );
       })}
     </div>

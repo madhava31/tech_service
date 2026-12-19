@@ -13,6 +13,7 @@ import {
 import { api, type StoredAnalysisYear, type YearAnalysisSummary, type YearAnalysisUploadResult } from '../api';
 import { RevenueLineChart } from './RevenueLineChart';
 import { HorizontalBarChart } from './HorizontalBarChart';
+import { YearPurchasesModal, type PurchasesTarget } from './YearPurchasesModal';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
@@ -306,6 +307,7 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState('');
+  const [selected, setSelected] = useState<PurchasesTarget | null>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -327,6 +329,8 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
   useEffect(() => {
     load();
   }, [load]);
+
+  const closeSelected = useCallback(() => setSelected(null), []);
 
   async function handleDelete() {
     if (!window.confirm(`Delete the ${year} Analysis file? All ${year} charts and data will be removed and the dashboard goes back to ${liveLabel} data.`)) return;
@@ -487,12 +491,13 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
             <Card className="ts-card !p-0 lg:col-span-4 !border-0">
               <CardHeader className="p-5 pb-3">
                 <CardTitle className="m-0 text-[15px] font-medium text-fg">Top {summary.topCompanies.length > 10 ? `${summary.topCompanies.length} ` : ''}Customers</CardTitle>
-                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Highest revenue accounts in {year}.</CardDescription>
+                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Highest revenue accounts in {year}. Click one to see what they bought.</CardDescription>
               </CardHeader>
               <CardContent className="p-5 pt-0 max-h-[640px] overflow-y-auto">
                 <HorizontalBarChart
                   data={summary.topCompanies.map((c) => ({ label: c.name, sublabel: `${c.invoices} ${c.invoices === 1 ? 'invoice' : 'invoices'}`, value: c.revenue }))}
                   color="rgb(var(--chart-fill))"
+                  onSelect={(c) => setSelected({ kind: 'customer', id: c.label, title: c.label })}
                 />
               </CardContent>
             </Card>
@@ -502,26 +507,35 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
             <Card className="ts-card !p-0 lg:col-span-7 !border-0">
               <CardHeader className="p-5 pb-3">
                 <CardTitle className="m-0 text-[15px] font-medium text-fg">Top {summary.topProducts.length > 10 ? `${summary.topProducts.length} ` : ''}Products</CardTitle>
-                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Best-selling products by revenue in {year}.</CardDescription>
+                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Best-selling products by revenue in {year}. Click one to see who bought it.</CardDescription>
               </CardHeader>
               <CardContent className="p-5 pt-0 max-h-[640px] overflow-y-auto">
                 <HorizontalBarChart
                   data={summary.topProducts.map((p) => ({
+                    id: p.key,
                     label: p.description,
                     sublabel: `${p.partNo ? `${p.partNo} · ` : ''}Qty ${formatNumber(p.qty)}`,
                     value: p.revenue,
                   }))}
                   color="rgb(var(--good))"
+                  onSelect={(d) => {
+                    const p = summary.topProducts.find((x) => x.key === d.id);
+                    if (p) setSelected({ kind: 'product', id: p.key, title: p.description, partNo: p.partNo });
+                  }}
                 />
               </CardContent>
             </Card>
             <Card className="ts-card !p-0 lg:col-span-5 !border-0">
               <CardHeader className="p-5 pb-3">
                 <CardTitle className="m-0 text-[15px] font-medium text-fg">Revenue by State</CardTitle>
-                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Where {year} sales came from.</CardDescription>
+                <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Where {year} sales came from. Click one to see the sales.</CardDescription>
               </CardHeader>
-              <CardContent className="p-5 pt-0">
-                <HorizontalBarChart data={summary.byState.map((s) => ({ label: s.state, value: s.revenue }))} color="rgb(var(--muted))" />
+              <CardContent className="p-5 pt-0 max-h-[640px] overflow-y-auto">
+                <HorizontalBarChart
+                  data={summary.byState.map((s) => ({ label: s.state, value: s.revenue }))}
+                  color="rgb(var(--muted))"
+                  onSelect={(s) => setSelected({ kind: 'state', id: s.label, title: s.label === 'Unknown' ? 'State not in the file' : s.label })}
+                />
               </CardContent>
             </Card>
           </div>
@@ -557,6 +571,8 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
           </Card>
         </>
       ) : null}
+
+      {selected && <YearPurchasesModal year={year} target={selected} onClose={closeSelected} />}
 
       <YearAnalysisUploadDialog
         year={year}

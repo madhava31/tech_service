@@ -3,6 +3,9 @@ import db from '../db/index.js';
 import { parseWorkbookRows, normalizeDate, normalizeState } from '../db/importer.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** What makes two lines the same product: the part number, or the description when there is none. */
+const PRODUCT_KEY = `COALESCE(NULLIF(part_no, ''), product_description, '')`;
+const STATE_KEY = `COALESCE(NULLIF(state, ''), 'Unknown')`;
 const INSERT_CHUNK_SIZE = 500;
 const MAX_SKIPPED_SAMPLES = 20;
 
@@ -215,19 +218,20 @@ export async function getAnalysisSummary(year) {
     .all(year);
 
   const topProducts = await db
-    .prepare(`SELECT MAX(part_no) AS part_no,
+    .prepare(`SELECT ${PRODUCT_KEY} AS key,
+                     MAX(part_no) AS part_no,
                      MAX(COALESCE(product_description, part_no, 'Unknown product')) AS description,
                      SUM(total_amount) AS revenue,
                      COALESCE(SUM(qty), 0) AS qty
               FROM analysis_record WHERE year = ?
-              GROUP BY COALESCE(NULLIF(part_no, ''), product_description)
+              GROUP BY 1
               ORDER BY revenue DESC LIMIT 30`)
     .all(year);
 
   const byState = await db
-    .prepare(`SELECT COALESCE(NULLIF(state, ''), 'Unknown') AS state, SUM(total_amount) AS revenue
+    .prepare(`SELECT ${STATE_KEY} AS state, SUM(total_amount) AS revenue
               FROM analysis_record WHERE year = ?
-              GROUP BY 1 ORDER BY revenue DESC LIMIT 10`)
+              GROUP BY 1 ORDER BY revenue DESC LIMIT 30`)
     .all(year);
 
   const revenue = Number(totals.revenue);
@@ -251,12 +255,79 @@ export async function getAnalysisSummary(year) {
     monthly,
     topCompanies: topCompanies.map((c) => ({ name: c.name, revenue: Number(c.revenue), invoices: Number(c.invoices) })),
     topProducts: topProducts.map((p) => ({
+      key: p.key,
       partNo: p.part_no || null,
       description: p.description,
       revenue: Number(p.revenue),
       qty: Number(p.qty),
     })),
     byState: byState.map((s) => ({ state: s.state, revenue: Number(s.revenue) })),
+  };
+}
+
+/**
+ * Every line one customer bought in a year, grouped by month (months without a purchase are left out).
+ */
+export async function getCustomerPurchases(year, name) {
+  const company = String(name || '').trim();
+  if (!company) throw httpError(400, 'Choose a customer.');
+  return purchasesByMonth(year, 'company_name', company);
+}
+
+/**
+ * Every sale of one product in a year, grouped by month. `key` is the one getAnalysisSummary gives in topProducts.
+ */
+export async function getProductSales(year, key) {
+  if (typeof key !== 'string') throw httpError(400, 'Choose a product.');
+  return purchasesByMonth(year, PRODUCT_KEY, key);
+}
+
+/**
+ * Every sale to one state in a year, grouped by month ('Unknown' = the file gives no state).
+ */
+export async function getStateSales(year, state) {
+  const value = String(state || '').trim();
+  if (!value) throw httpError(400, 'Choose a state.');
+  return purchasesByMonth(year, STATE_KEY, value);
+}
+
+/** `column` is one of the fixed SQL expressions above, never user input. */
+async function purchasesByMonth(year, column, value) {
+  const rows = await db
+    .prepare(`SELECT to_char(sale_date, 'YYYY-MM-DD') AS date, invoice_no, company_name, part_no, product_description, qty, price, total_amount
+              FROM analysis_record WHERE year = ? AND ${column} = ?
+              ORDER BY sale_date, invoice_no, id`)
+    .all(year, value);
+  if (!rows.length) throw httpError(404, `No ${year} sales found for this.`);
+
+  const months = [];
+  for (const r of rows) {
+    const month = Number(r.date.slice(5, 7));
+    let group = months[months.length - 1];
+    if (!group || group.month !== month) {
+      group = { month, label: MONTH_LABELS[month - 1], revenue: 0, qty: 0, items: [] };
+      months.push(group);
+    }
+    group.revenue += Number(r.total_amount);
+    group.qty += Number(r.qty) || 0;
+    group.items.push({
+      date: r.date,
+      invoiceNo: r.invoice_no || null,
+      company: r.company_name,
+      partNo: r.part_no || null,
+      description: r.product_description || null,
+      qty: r.qty == null ? null : Number(r.qty),
+      price: r.price == null ? null : Number(r.price),
+      amount: Number(r.total_amount),
+    });
+  }
+  return {
+    year,
+    revenue: months.reduce((sum, m) => sum + m.revenue, 0),
+    qty: months.reduce((sum, m) => sum + m.qty, 0),
+    invoices: new Set(rows.map((r) => r.invoice_no).filter(Boolean)).size,
+    companies: new Set(rows.map((r) => r.company_name)).size,
+    months,
   };
 }
 

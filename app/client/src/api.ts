@@ -1361,6 +1361,31 @@ export interface YearAnalysisUploadResult {
   skippedSamples: { row: number; reasons: string[] }[];
 }
 
+/** One customer's purchases, or one product's or state's sales, in an analysis year, by month. */
+export interface YearPurchases {
+  year: number;
+  revenue: number;
+  qty: number;
+  invoices: number;
+  companies: number;
+  months: {
+    month: number;
+    label: string;
+    revenue: number;
+    qty: number;
+    items: {
+      date: string;
+      invoiceNo: string | null;
+      company: string;
+      partNo: string | null;
+      description: string | null;
+      qty: number | null;
+      price: number | null;
+      amount: number;
+    }[];
+  }[];
+}
+
 export interface YearAnalysisSummary extends YearAnalysisStatus {
   kpis: {
     totalRevenue: number;
@@ -1375,7 +1400,7 @@ export interface YearAnalysisSummary extends YearAnalysisStatus {
   };
   monthly: { month: number; label: string; revenue: number; invoices: number }[];
   topCompanies: { name: string; revenue: number; invoices: number }[];
-  topProducts: { partNo: string | null; description: string; revenue: number; qty: number }[];
+  topProducts: { key: string; partNo: string | null; description: string; revenue: number; qty: number }[];
   byState: { state: string; revenue: number }[];
 }
 
@@ -1967,6 +1992,12 @@ export const api = {
     years: () => request<StoredAnalysisYear[]>('/analysis/years'),
     status: (year: number) => request<YearAnalysisStatus>(`/analysis/${year}/status`),
     summary: (year: number) => request<YearAnalysisSummary>(`/analysis/${year}/summary`),
+    customer: (year: number, name: string) =>
+      request<YearPurchases>(`/analysis/${year}/customer?name=${encodeURIComponent(name)}`),
+    product: (year: number, key: string) =>
+      request<YearPurchases>(`/analysis/${year}/product?key=${encodeURIComponent(key)}`),
+    state: (year: number, name: string) =>
+      request<YearPurchases>(`/analysis/${year}/state?name=${encodeURIComponent(name)}`),
     upload: async (year: number, file: File): Promise<YearAnalysisUploadResult> => {
       const formData = new FormData();
       formData.append('file', file);

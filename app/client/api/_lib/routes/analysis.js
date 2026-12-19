@@ -7,6 +7,9 @@ import {
   getAnalysisStatus,
   importAnalysisWorkbook,
   getAnalysisSummary,
+  getCustomerPurchases,
+  getProductSales,
+  getStateSales,
   deleteAnalysis,
 } from '../analysis/service.js';
 
@@ -48,6 +51,30 @@ router.get('/:year/status', async (req, res) => {
 router.get('/:year/summary', async (req, res) => {
   try {
     res.json(await getAnalysisSummary(parseYear(req.params.year)));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.get('/:year/customer', async (req, res) => {
+  try {
+    res.json(await getCustomerPurchases(parseYear(req.params.year), req.query.name));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.get('/:year/product', async (req, res) => {
+  try {
+    res.json(await getProductSales(parseYear(req.params.year), req.query.key));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+router.get('/:year/state', async (req, res) => {
+  try {
+    res.json(await getStateSales(parseYear(req.params.year), req.query.name));
   } catch (err) {
     sendError(res, err);
   }
