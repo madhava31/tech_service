@@ -160,7 +160,7 @@ function draw(res, dc, { blank }) {
       doc.font(R).fontSize(8);
       const dh = doc.heightOfString(it.description || '', { width: COL_W[2] - 2 * PAD });
       doc.font(B).fontSize(8);
-      const ph = doc.heightOfString(it.part_no || '', { width: COL_W[1] - 2 * PAD });
+      const ph = doc.heightOfString((it.print_part_no || it.part_no) || '', { width: COL_W[1] - 2 * PAD });
       h = Math.max(ROW_H, Math.max(dh, ph) + 2 * PAD + 1);
     }
     if (y + h > BOTTOM - 20) { doc.addPage(); y = headerRow(M); }
@@ -168,7 +168,7 @@ function draw(res, dc, { blank }) {
     if (it) {
       const ty = y + PAD + 0.5;
       doc.font(R).fontSize(8).fillColor('#000').text(String(idx + 1), COL_X[0], ty, { width: COL_W[0], align: 'center' });
-      doc.font(B).text(it.part_no || '', COL_X[1] + PAD, ty, { width: COL_W[1] - 2 * PAD });
+      doc.font(B).text((it.print_part_no || it.part_no) || '', COL_X[1] + PAD, ty, { width: COL_W[1] - 2 * PAD });
       doc.font(R).text(it.description || '', COL_X[2] + PAD, ty, { width: COL_W[2] - 2 * PAD });
       doc.text(qtyText(it.qty), COL_X[3], ty, { width: COL_W[3], align: 'center' });
     }

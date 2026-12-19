@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import LinkedStockHint from './LinkedStockHint';
 import { api, type Product, type QuotationItem, type QuotationPo, type Warehouse } from '../api';
 import { showToast } from '../lib/savePdf';
 import { PaymentDueField, addDays } from './PaymentDueField';
@@ -82,6 +83,8 @@ export function InvoiceModal({
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [warehouseId, setWarehouseId] = useState<number | ''>('');
   const [stock, setStock] = useState<Record<number, StockRow> | null>(null);
+  // Bumped after stock was moved over from a linked part number: the stock is read again (the ticks and quantities stay).
+  const [stockTick, setStockTick] = useState(0);
   // What can go now: what is left, but a stock item no more than the warehouse holds (a dispatch asks for its own amount).
   const sendNow = (it: QuotationItem, st: Record<number, StockRow> | null) => {
     const id = it.id as number;
@@ -114,7 +117,7 @@ export function InvoiceModal({
   const extraMatches = (() => {
     const q = extraSearch.trim().toLowerCase();
     if (!q || !catalogue) return [];
-    return catalogue.filter((p) => !extras.some((x) => x.product_id === p.id) && (p.part_no.toLowerCase().includes(q) || p.description.toLowerCase().includes(q))).slice(0, 8);
+    return catalogue.filter((p) => !extras.some((x) => x.product_id === p.id) && (p.part_no.toLowerCase().includes(q) || (p.new_part_no || '').toLowerCase().includes(q) || p.description.toLowerCase().includes(q))).slice(0, 8);
   })();
   const addExtra = (p: Product) => {
     setExtras((prev) => [...prev, { product_id: p.id, part_no: p.part_no, description: p.description, qty: '1', price: p.default_price ? String(p.default_price) : '' }]);
@@ -142,13 +145,13 @@ export function InvoiceModal({
         if (!live) return;
         const st: Record<number, StockRow> = Object.fromEntries(r.items.map((x) => [x.quotation_item_id, { tracked: x.tracked, on_hand: x.on_hand, available: x.available, already_sent: x.already_sent, sent_by: x.sent_by, serials: x.serials, po_serial_ids: x.po_serial_ids, po_serials_missing: x.po_serials_missing }]));
         setStock(st);
-        setRows(defaultRows(st));
+        if (stockTick === 0) setRows(defaultRows(st));
         if (warehouseId === '' && r.warehouse) setWarehouseId(r.warehouse.id);
       })
       .catch(() => { if (live) setStock(null); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quotationId, warehouseId, poId]);
+  }, [quotationId, warehouseId, poId, stockTick]);
   // Another PO: its own items and what it has left.
   const changePo = (v: number | '') => {
     setPoId(v);
@@ -398,7 +401,7 @@ export function InvoiceModal({
                   <label key={it.id} className={`flex items-center gap-3 rounded-lg border border-line2 px-3 py-2 ${r.checked ? 'bg-surface' : ''}`}>
                     <input type="checkbox" className="shrink-0" checked={r.checked} onChange={(e) => setRow(r.id, { checked: e.target.checked })} />
                     <span className="flex-1 min-w-0 text-[13px]">
-                      <b className="text-fg">{it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
+                      <b className="text-fg">{it.print_part_no || it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
                       <small className="block text-[11.5px] text-subtle">
                         {po ? `On PO ${po.po_number}` : hasOrders ? 'Ordered' : 'Quoted'} {limitOf(it)}
                         {alreadyOf(it) ? ` · already sent ${alreadyOf(it)}` : ''} · left {left}
@@ -414,6 +417,14 @@ export function InvoiceModal({
                           {stock[it.id as number]?.tracked ? `In stock here: ${stock[it.id as number].available}` : 'Not tracked in stock'}
                           {stock[it.id as number]?.already_sent ? ` · ${stock[it.id as number].already_sent} already sent by ${stock[it.id as number].sent_by || 'a sale report or delivery challan'} (not taken out again)` : ''}
                         </small>
+                      )}
+                      {stock?.[it.id as number]?.tracked && r.checked && (
+                        <LinkedStockHint
+                          productId={it.product_id}
+                          warehouseId={warehouseId}
+                          need={Number(r.qty) - (stock[it.id as number].available + (stock[it.id as number].already_sent || 0))}
+                          onMoved={() => setStockTick((n) => n + 1)}
+                        />
                       )}
                       {r.checked && serialsNeeded(r.id, r.qty) > 0 && (
                         <span className="mt-1.5 block" onClick={(e) => e.preventDefault()}>

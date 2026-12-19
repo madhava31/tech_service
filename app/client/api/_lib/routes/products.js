@@ -9,6 +9,7 @@ import { sendRouteError } from '../http/errors.js';
 import { requireQuotationModule, cleanFeatures } from '../quotations/module.js';
 import { CUSTOMER_SALE_LINES } from '../customers/orders.js';
 import { getProductStockActivity } from '../inventory/productActivity.js';
+import { partNumbersReady, setNewPartNo, linkedProducts, useLinkedStock } from '../products/partNumbers.js';
 
 const router = Router();
 
@@ -33,8 +34,13 @@ router.get('/', async (req, res) => {
     const where = [];
     const params = [];
     if (q) {
-      where.push(`(description ILIKE ? OR part_no ILIKE ?)`);
-      params.push(`%${q}%`, `%${q}%`);
+      if (await partNumbersReady()) {
+        where.push(`(description ILIKE ? OR part_no ILIKE ? OR new_part_no ILIKE ?)`);
+        params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+      } else {
+        where.push(`(description ILIKE ? OR part_no ILIKE ?)`);
+        params.push(`%${q}%`, `%${q}%`);
+      }
     }
     if (make) {
       where.push(`make ILIKE ?`);
@@ -400,6 +406,38 @@ router.put('/:id', adminOnly('edit'), requireQuotationModule, async (req, res) =
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'A product with this part number already exists.' });
     sendRouteError(res, err, 500, 'Failed to update product. Please try again.');
+  }
+});
+
+// GET /api/products/linked?ids=1,2 : products linked by an old/new number (one carries the other's number), with their stock.
+router.get('/linked', async (req, res) => {
+  try {
+    const ids = String(req.query.ids || '').split(',').filter((x) => /^\d+$/.test(x)).slice(0, 200).map(Number);
+    res.json(await linkedProducts(ids, /^\d+$/.test(String(req.query.warehouse_id || '')) ? Number(req.query.warehouse_id) : null));
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Something went wrong. Please try again.');
+  }
+});
+
+// PUT /api/products/:id/new-part-no { new_part_no } : any signed-in user can add a new number; changing or clearing one is admin only.
+router.put('/:id/new-part-no', async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid product' });
+    const row = await setNewPartNo(Number(req.params.id), req.body?.new_part_no, { admin: req.user?.role === 'admin' });
+    apiCache.invalidateTags(['dashboard', 'products']);
+    res.json(row);
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Could not save the new part number. Please try again.');
+  }
+});
+
+// POST /api/products/:id/use-linked-stock { warehouse_id, quantity } : supplies this number from the linked number's stock.
+router.post('/:id/use-linked-stock', async (req, res) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid product' });
+    res.json(await useLinkedStock({ productId: Number(req.params.id), warehouseId: Number(req.body?.warehouse_id), quantity: req.body?.quantity, user: req.user }));
+  } catch (err) {
+    sendRouteError(res, err, 500, 'Could not move the stock. Please try again.');
   }
 });
 

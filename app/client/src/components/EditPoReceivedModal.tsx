@@ -125,7 +125,7 @@ export function EditPoReceivedModal({ quotationId, poId, onClose, onSaved }: { q
                     <label className="flex items-center gap-3">
                       <input type="checkbox" checked={r.checked} onChange={(e) => setRow(r.id, { checked: e.target.checked })} />
                       <span className="flex-1 min-w-0 text-[13px]">
-                        <b className="text-fg">{it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
+                        <b className="text-fg">{it.print_part_no || it.part_no || '—'}</b> <span className="text-subtle">{it.description}</span>
                         <small className="block text-[11.5px] text-subtle">Quoted {Number(it.qty)}</small>
                       </span>
                       <span className="shrink-0" style={{ width: 96 }}>

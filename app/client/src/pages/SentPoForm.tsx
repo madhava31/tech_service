@@ -1,3 +1,5 @@
+import { findByNumber } from '../lib/partNumbers';
+import PartNumberChoice from '../components/PartNumberChoice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
@@ -180,9 +182,10 @@ export default function SentPoForm() {
 
   const patch = (key: number, p: Partial<Line>) => setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
   function pickPart(key: number, partNo: string) {
-    const p = products.find((x) => x.part_no.toUpperCase() === partNo.trim().toUpperCase());
+    const p = findByNumber(products, partNo);
     if (!p) return patch(key, { part_no: partNo, product_id: null });
-    patch(key, { product_id: p.id, part_no: p.part_no, description: p.description, hsn_sac: p.hsn_sac || '', unit: p.unit || 'Nos' });
+    // The number typed or picked is the one the PO prints (the old or the new one).
+    patch(key, { product_id: p.id, part_no: p.new_part_no && p.new_part_no.toUpperCase() === partNo.trim().toUpperCase() ? p.new_part_no : p.part_no, description: p.description, hsn_sac: p.hsn_sac || '', unit: p.unit || 'Nos' });
   }
 
   const figures = useMemo(
@@ -193,7 +196,7 @@ export default function SentPoForm() {
     [lines, priceIncludesTax, roundOff, advanceOn, advance]
   );
 
-  const partOptions = useMemo(() => products.map((p) => ({ value: p.part_no, label: `${p.part_no} — ${p.description}` })), [products]);
+  const partOptions = useMemo(() => products.flatMap((p) => [{ value: p.part_no, label: `${p.part_no} — ${p.description}` }, ...(p.new_part_no ? [{ value: p.new_part_no, label: `${p.new_part_no} (new; old ${p.part_no}) — ${p.description}` }] : [])]), [products]);
   const companyOptions = useMemo(() => companies.map((c) => ({ value: String(c.id), label: c.name })), [companies]);
 
   async function save() {
@@ -365,6 +368,13 @@ export default function SentPoForm() {
                   <div className="ts-fld">
                     <label>Item (part number)</label>
                     <EditableCombo options={partOptions} value={l.part_no} onTextChange={(t) => patch(l.key, { part_no: t, product_id: null })} onPick={(v) => pickPart(l.key, v)} onCommit={(t) => pickPart(l.key, t)} placeholder="Search part number…" ariaLabel={`Item of line ${i + 1}`} />
+                    <PartNumberChoice
+                      product={products.find((x) => x.id === l.product_id)}
+                      printed={l.part_no}
+                      onPrint={() => {}}
+                      setText={(t) => patch(l.key, { part_no: t })}
+                      onProduct={(np) => setProducts((prev) => prev.map((x) => (x.id === np.id ? np : x)))}
+                    />
                   </div>
                   <div className="ts-fld">
                     <label>Description</label>

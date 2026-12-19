@@ -1,4 +1,5 @@
 import db from '../db/index.js';
+import { partNumbersReady } from '../products/partNumbers.js';
 
 // Postgres port of the legacy SQLite global search (app/server/src/services/globalSearchService.js).
 // Response shape matches GlobalSearchResponse in app/client/src/api.ts. Read-only.
@@ -101,6 +102,8 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
   const prodWords = allWords(['p.part_no', 'p.description', "COALESCE(p.make, '')"]);
   const coWords = allWords(['c.name', "COALESCE(c.address, '')", "COALESCE(c.state, '')", "COALESCE(c.contact_person, '')"]);
 
+  // A product is also found by its new part number (migration 035).
+  const withNewNo = await partNumbersReady();
   const lists = await Promise.all([
     searchEntity('products', `
       SELECT p.id, p.part_no, p.description, p.default_price,
@@ -108,10 +111,10 @@ export async function searchGlobal(queryStr, { limit = 30 } = {}) {
              COALESCE(SUM(s.reserved_quantity), 0) AS total_reserved,
              COALESCE(SUM(s.incoming_quantity), 0) AS total_incoming
       FROM product p LEFT JOIN inventory_stock s ON s.product_id = p.id
-      WHERE p.part_no ILIKE ? OR p.part_no ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR COALESCE(p.make, '') ILIKE ?
+      WHERE p.part_no ILIKE ? OR p.part_no ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR p.description ILIKE ? OR COALESCE(p.make, '') ILIKE ?${withNewNo ? ' OR p.new_part_no ILIKE ?' : ''}
          OR ${prodWords.sql}
       GROUP BY p.id ORDER BY (p.part_no ILIKE ?) DESC, p.part_no LIMIT 20`,
-    [rawLike, targetLike, rawLike, targetLike, firstTokenLike, targetLike, ...prodWords.params, rawLike],
+    [rawLike, targetLike, rawLike, targetLike, firstTokenLike, targetLike, ...(withNewNo ? [rawLike] : []), ...prodWords.params, rawLike],
     (p) => {
       const desc = (p.description || '').toLowerCase();
       const part = (p.part_no || '').toLowerCase();

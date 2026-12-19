@@ -3,6 +3,7 @@ import db from '../db/index.js';
 import { nextNumber } from '../db/numbering.js';
 import { streamPerformaInvoicePdf } from '../pdf/documents.js';
 import { loadPoRefs } from '../quotations/poRefs.js';
+import { limitToPoItems } from '../quotations/poItems.js';
 import { PiEditError, piContentReady, parsePiContent, applyPiContent, contentTotals } from '../pi/content.js';
 
 const router = Router();
@@ -58,7 +59,9 @@ async function fullPI(id) {
   pi.po_refs = (await loadPoRefs([pi.quotation_id])).get(Number(pi.quotation_id)) || [];
   // The PI's own edited copy (migration 029), when it has one, replaces the customer and lines of the quotation.
   const { content, ...rest } = pi;
-  const applied = applyPiContent(rest, items, content);
+  // Without an edited copy, the PI carries what the customer's PO ordered, not every line of the quotation.
+  const limited = content ? { items, fields: {} } : await limitToPoItems(pi.quotation_id, items, pi.tax_percent);
+  const applied = applyPiContent({ ...rest, ...limited.fields }, limited.items, content);
   return { pi: applied.pi, items: applied.items };
 }
 

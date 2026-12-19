@@ -1,7 +1,9 @@
 import { CheckIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, ChallanStockLine, ChallanType, DeliveryChallanInput, Product, Warehouse } from '../api';
+import { api, ChallanStockLine, ChallanType, DeliveryChallanInput, LinkedProduct, Product, Warehouse } from '../api';
+import { findByNumber } from '../lib/partNumbers';
+import PartNumberChoice from '../components/PartNumberChoice';
 
 // Delivery challan form: blank (manual), pre-filled from a quotation (?quotation=<id>), or editing an
 // existing challan (/:id/edit). Part number, description and quantity only: there are no price fields.
@@ -9,6 +11,8 @@ import { api, ChallanStockLine, ChallanType, DeliveryChallanInput, Product, Ware
 interface Line {
   key: number;
   part_no: string;
+  /** The number this line prints (old, new or both); empty: the part number. */
+  print_part_no?: string | null;
   description: string;
   qty: string;
 }
@@ -93,7 +97,7 @@ export default function DeliveryChallanForm() {
             remarks: d.remarks || '',
           });
           setQuotation(d.quotation_id ? { id: d.quotation_id, number: d.quotation_number || '' } : null);
-          setLines(d.items.map((it) => newLine({ part_no: it.part_no || '', description: it.description || '', qty: String(it.qty) })));
+          setLines(d.items.map((it) => newLine({ part_no: it.part_no || '', print_part_no: it.print_part_no || null, description: it.description || '', qty: String(it.qty) })));
         })
         .catch((e) => !stale && setErrors([e.message]))
         .finally(done);
@@ -117,7 +121,7 @@ export default function DeliveryChallanForm() {
             remarks: dc.remarks || '',
           });
           setQuotation(dc.quotation_id ? { id: dc.quotation_id, number: dc.quotation_number || '' } : null);
-          setLines(dc.items.map((it) => newLine({ part_no: it.part_no || '', description: it.description, qty: String(it.qty) })));
+          setLines(dc.items.map((it) => newLine({ part_no: it.part_no || '', print_part_no: it.print_part_no || null, description: it.description, qty: String(it.qty) })));
           setWarehouseId(dc.warehouse_id || '');
           setSavedWarehouse(!!dc.stock_tracked && !!dc.warehouse_id);
           setReturnDate(day(dc.expected_return_date));
@@ -132,7 +136,8 @@ export default function DeliveryChallanForm() {
 
   const productByPart = useMemo(() => {
     const m = new Map<string, Product>();
-    for (const p of products) m.set(p.part_no.toUpperCase(), p);
+    for (const p of products) if (p.new_part_no) m.set(p.new_part_no.toUpperCase(), p);
+    for (const p of products) m.set(p.part_no.toUpperCase(), p); // the old number wins
     return m;
   }, [products]);
 
@@ -143,7 +148,7 @@ export default function DeliveryChallanForm() {
       ls.map((l) => {
         if (l.key !== key) return l;
         const p = productByPart.get(value.trim().toUpperCase());
-        return { ...l, part_no: value, description: !l.description.trim() && p ? p.description : l.description };
+        return { ...l, part_no: value, print_part_no: p && p.new_part_no && p.new_part_no.toUpperCase() === value.trim().toUpperCase() && p.part_no.toUpperCase() !== value.trim().toUpperCase() ? p.new_part_no : null, description: !l.description.trim() && p ? p.description : l.description };
       })
     );
   }
@@ -152,6 +157,9 @@ export default function DeliveryChallanForm() {
   const returnable = form.challan_type === 'returnable';
 
   // "In stock here" per part number; with a quotation, also what that order already took out.
+  const [stockTick, setStockTick] = useState(0);
+  const [linked, setLinked] = useState<LinkedProduct[]>([]);
+  const [moving, setMoving] = useState(false);
   const partKey = lines.map((l) => l.part_no.trim().toUpperCase()).filter(Boolean).sort().join('|');
   useEffect(() => {
     if (!warehouseId || !partKey) { setStock(null); return; }
@@ -163,7 +171,30 @@ export default function DeliveryChallanForm() {
         .catch(() => { if (live) setStock(null); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [warehouseId, partKey, quotation?.id]);
+  }, [warehouseId, partKey, quotation?.id, stockTick]);
+
+  // Numbers linked to these products (an old and a new number kept as two products): their stock can supply a shortage.
+  const productKey = stock ? [...new Set(Object.values(stock).map((x) => x.product_id).filter(Boolean))].join(',') : '';
+  useEffect(() => {
+    if (!productKey) { setLinked([]); return; }
+    let live = true;
+    api.products.linked(productKey.split(',').map(Number), warehouseId === '' ? undefined : Number(warehouseId)).then((r) => live && setLinked(r)).catch(() => live && setLinked([]));
+    return () => { live = false; };
+  }, [productKey, stockTick, warehouseId]);
+
+  async function useLinked(productId: number, qty: number) {
+    if (!warehouseId || moving) return;
+    setMoving(true);
+    try {
+      await api.products.useLinkedStock(productId, Number(warehouseId), qty);
+      setErrors([]);
+      setStockTick((n) => n + 1);
+    } catch (e) {
+      setErrors([e instanceof Error ? e.message : 'Could not move the stock.']);
+    } finally {
+      setMoving(false);
+    }
+  }
 
   function validate(kept: Line[]): string[] {
     const problems: string[] = [];
@@ -190,7 +221,7 @@ export default function DeliveryChallanForm() {
       quotation_id: quotation?.id ?? null,
       warehouse_id: warehouseId === '' ? null : warehouseId,
       expected_return_date: returnable ? returnDate : '',
-      items: kept.map((l) => ({ part_no: l.part_no.trim(), description: l.description.trim(), qty: Number(l.qty) })),
+      items: kept.map((l) => ({ part_no: l.part_no.trim(), print_part_no: l.print_part_no || null, description: l.description.trim(), qty: Number(l.qty) })),
     };
     setSaving(true);
     try {
@@ -316,7 +347,7 @@ export default function DeliveryChallanForm() {
               <span className="ts-muted" style={{ fontSize: 13 }}>Part no., description and quantity only</span>
             </div>
             <datalist id="dc-parts">
-              {products.map((p) => <option key={p.id} value={p.part_no}>{p.description}</option>)}
+              {products.flatMap((p) => [<option key={p.id} value={p.part_no}>{p.description}</option>, ...(p.new_part_no ? [<option key={`${p.id}n`} value={p.new_part_no}>{p.description} (new; old {p.part_no})</option>] : [])])}
             </datalist>
             <div className="ts-tblwrap mt-3">
               <table>
@@ -340,12 +371,27 @@ export default function DeliveryChallanForm() {
                           if (!s || !l.part_no.trim()) return null;
                           if (!s.product_id) return <small className="block text-[11.5px] text-subtle">Not a stock item</small>;
                           const short = !isEdit && (s.in_stock ?? 0) + s.already_out < Number(l.qty);
+                          const need = Math.max(0, Number(l.qty) - (s.in_stock ?? 0) - s.already_out);
+                          const link = short ? linked.find((x) => x.product_id === s.product_id && x.linked_available > 0) : undefined;
                           return (
-                            <small className={`block text-[11.5px] ${short ? 'text-bad' : 'text-subtle'}`}>
-                              In stock: {s.in_stock}{s.already_out > 0 ? ` · ${s.already_out} already sent on this order` : ''}
-                            </small>
+                            <>
+                              <small className={`block text-[11.5px] ${short ? 'text-bad' : 'text-subtle'}`}>
+                                In stock: {s.in_stock}{s.already_out > 0 ? ` · ${s.already_out} already sent on this order` : ''}
+                              </small>
+                              {link && (
+                                <button type="button" className="ts-lnk text-[11.5px] bg-transparent border-0 p-0 cursor-pointer text-left" disabled={moving} onClick={() => useLinked(s.product_id as number, Math.min(need, link.linked_available))}>
+                                  {link.linked_part_no} has {link.linked_available} in stock: use {Math.min(need, link.linked_available)} of it
+                                </button>
+                              )}
+                            </>
                           );
                         })()}
+                        <PartNumberChoice
+                          product={productByPart.get(l.part_no.trim().toUpperCase())}
+                          printed={l.print_part_no}
+                          onPrint={(t) => updateLine(l.key, { print_part_no: t })}
+                          onProduct={(np) => setProducts((prev) => prev.map((p) => (p.id === np.id ? np : p)))}
+                        />
                       </td>
                       <td><input className="ts-fi" value={l.description} onChange={(e) => updateLine(l.key, { description: e.target.value })} aria-label={`Item ${i + 1} description`} /></td>
                       <td><input className="ts-fi ts-r" type="number" min="0" step="any" value={l.qty} onChange={(e) => updateLine(l.key, { qty: e.target.value })} aria-label={`Item ${i + 1} quantity`} /></td>

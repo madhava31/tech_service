@@ -10,6 +10,8 @@ import {
   OrderChallan,
 } from '../../api';
 import { fmtDay } from '../../components/ds/format';
+import PartNumberChoice from '../../components/PartNumberChoice';
+import LinkedStockHint from '../../components/LinkedStockHint';
 import {
   ArrowLeft,
   FileText,
@@ -36,6 +38,8 @@ interface SelectedLineItem {
   id: string; // local temporary key
   productId: number;
   partNo: string;
+  /** The number this line shows (old, new or both); empty: partNo. */
+  printPartNo?: string | null;
   description: string;
   hsnSac: string;
   originalQty?: number;
@@ -160,6 +164,7 @@ export default function SaleReportNew() {
             id: `item-${it.id}`,
             productId: it.product_id,
             partNo: it.part_number_snapshot,
+            printPartNo: it.print_part_no || null,
             description: it.description_snapshot,
             hsnSac: it.hsn_code_snapshot || '',
             quantity: it.quantity,
@@ -172,6 +177,8 @@ export default function SaleReportNew() {
       .finally(() => setLoading(false));
   }, [editId]);
 
+  // Bumped after stock was moved over from a linked part number, so the stock is read again.
+  const [stockTick, setStockTick] = useState(0);
   // Fetch warehouse stock for products whenever warehouse or line item product IDs change
   useEffect(() => {
     if (!selectedWarehouseId) return;
@@ -196,7 +203,7 @@ export default function SaleReportNew() {
     };
     loadAll().catch(console.error);
     return () => { cancelled = true; };
-  }, [selectedWarehouseId]);
+  }, [selectedWarehouseId, stockTick]);
 
   // When selectedDocType changes or companyId changes, load available documents
   useEffect(() => {
@@ -248,6 +255,7 @@ export default function SaleReportNew() {
         id: `source-item-${it.id}`,
         productId: it.productId,
         partNo: it.partNo,
+        printPartNo: it.printPartNo || null,
         description: it.description,
         hsnSac: it.hsnSac || '',
         originalQty: it.originalQty,
@@ -334,6 +342,7 @@ export default function SaleReportNew() {
     const matches = products.filter(
       (p) =>
         p.part_no.toLowerCase().includes(q) ||
+        (p.new_part_no || '').toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q)
     );
     setFilteredProducts(matches.slice(0, 10));
@@ -500,6 +509,7 @@ export default function SaleReportNew() {
         items: activeItems.map((it) => ({
           productId: it.productId,
           partNo: it.partNo,
+          printPartNo: it.printPartNo || null,
           quantity: Number(it.quantity),
           unitPrice: Number(it.unitPrice),
         })),
@@ -1022,7 +1032,15 @@ export default function SaleReportNew() {
                         </td>
                       )}
                       <td className="px-3 py-3 font-mono font-semibold text-fg whitespace-nowrap">
-                        {it.partNo}
+                        {it.printPartNo || it.partNo}
+                        <div className="font-sans font-normal">
+                          <PartNumberChoice
+                            product={products.find((p) => p.id === it.productId)}
+                            printed={it.printPartNo}
+                            onPrint={(t) => setLineItems((ls) => ls.map((x) => (x.id === it.id ? { ...x, printPartNo: t } : x)))}
+                            onProduct={(np) => setProducts((prev) => prev.map((p) => (p.id === np.id ? np : p)))}
+                          />
+                        </div>
                       </td>
                       <td className="px-3 py-3 max-w-xs text-fg" title={it.description}>
                         {(() => {
@@ -1078,6 +1096,14 @@ export default function SaleReportNew() {
                         >
                           Avail: {availableStock}
                         </span>
+                        {it.selected && !noStock && (
+                          <LinkedStockHint
+                            productId={it.productId}
+                            warehouseId={selectedWarehouseId ? Number(selectedWarehouseId) : ''}
+                            need={qtyVal - coveredQty(it.productId) - availableStock}
+                            onMoved={() => setStockTick((n) => n + 1)}
+                          />
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right">
                         <input

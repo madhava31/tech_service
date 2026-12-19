@@ -313,6 +313,16 @@ export interface Product {
   default_price: number;
   make?: string | null;
   key_features?: string[];
+  /** The number in use now (migration 035); part_no stays the old one. */
+  new_part_no?: string | null;
+}
+
+export interface LinkedProduct {
+  product_id: number;
+  linked_id: number;
+  linked_part_no: string;
+  linked_description: string;
+  linked_available: number;
 }
 
 export interface ProductImportErrorRow {
@@ -526,6 +536,8 @@ export interface QuotationItem {
   unit?: string | null;
   product_id: number | null;
   part_no: string | null;
+  /** The number this line prints (old, new or both); empty: part_no (migration 035). */
+  print_part_no?: string | null;
   description: string;
   hsn_sac: string | null;
   make?: string | null;
@@ -652,6 +664,8 @@ export interface DeliveryChallanItem {
   line_no?: number;
   product_id?: number | null;
   part_no: string | null;
+  /** The number this line prints (old, new or both); empty: part_no. */
+  print_part_no?: string | null;
   description: string;
   qty: number;
   /** Returnable challans (migration 024): how much of this line has come back. */
@@ -759,7 +773,7 @@ export interface DeliveryChallanInput {
   work_order_no: string;
   job: string;
   remarks: string;
-  items: { part_no: string; description: string; qty: number | string }[];
+  items: { part_no: string; print_part_no?: string | null; description: string; qty: number | string }[];
   /** Migration 024: where the goods leave from, and when a returnable challan comes back. */
   warehouse_id?: number | null;
   expected_return_date?: string;
@@ -1095,6 +1109,7 @@ export interface PerformaInvoiceDetail extends PerformaInvoice {
   items: {
     id: number;
     part_no?: string | null;
+    print_part_no?: string | null;
     description?: string | null;
     product_name?: string | null;
     hsn_sac?: string | null;
@@ -1594,6 +1609,17 @@ export const api = {
       clearCache('products');
       return res;
     },
+    /** Adds (or, for an admin, changes) the product's new part number. */
+    setNewPartNo: async (id: number, newPartNo: string | null) => {
+      const res = await request<Product>(`/products/${id}/new-part-no`, { method: 'PUT', body: JSON.stringify({ new_part_no: newPartNo }) });
+      clearCache('products');
+      return res;
+    },
+    /** Products linked by an old/new number (one carries the other's number as its own), with their stock. */
+    linked: (ids: number[], warehouseId?: number) => request<LinkedProduct[]>(`/products/linked?ids=${ids.join(',')}${warehouseId ? `&warehouse_id=${warehouseId}` : ''}`),
+    /** Supplies a number from its linked number's stock: moves `quantity` over in the warehouse. */
+    useLinkedStock: (id: number, warehouseId: number, quantity: number) =>
+      request<{ from: string; quantity: number }>(`/products/${id}/use-linked-stock`, { method: 'POST', body: JSON.stringify({ warehouse_id: warehouseId, quantity }) }),
     makes: () => cachedFetch('products_makes', () => request<string[]>('/products/makes'), 300000),
     intelligence: (id: number) => request<ProductIntelligenceData>(`/products/${id}/intelligence`),
     intelligenceSummary: () => request<ProductIntelligenceSummaryData>('/products/intelligence-summary'),
@@ -3212,6 +3238,8 @@ export interface SaleReportItem {
   sale_report_id: number;
   product_id: number;
   part_number_snapshot: string;
+  /** The number this line prints (migration 035). */
+  print_part_no?: string | null;
   description_snapshot: string;
   hsn_code_snapshot: string | null;
   quantity: number;
@@ -3326,6 +3354,7 @@ export interface SaleReportSourceDocResponse {
     id: number;
     productId: number;
     partNo: string;
+    printPartNo?: string | null;
     description: string;
     hsnSac: string | null;
     unit: string;

@@ -288,7 +288,7 @@ function drawItemsTable(doc, items, defaultTaxPercent, fonts) {
     // Dynamic row height calculation (Requirement #28)
     doc.fontSize(8);
     const hDesc = doc.heightOfString(it.description || '', { width: COLUMNS.desc.width - 4 });
-    const hCode = doc.heightOfString(it.part_no || '', { width: COLUMNS.code.width - 4 });
+    const hCode = doc.heightOfString((it.print_part_no || it.part_no) || '', { width: COLUMNS.code.width - 4 });
     const hHsn  = doc.heightOfString(it.hsn_sac || '', { width: COLUMNS.hsn.width - 4 });
     const hGst  = doc.heightOfString(`₹ ${formatNum(gstAmt)}`, { width: COLUMNS.gst.width - 4 });
     const rowH = Math.max(28, hDesc + 6, hCode + 6, hHsn + 6, hGst + 6);
@@ -301,7 +301,7 @@ function drawItemsTable(doc, items, defaultTaxPercent, fonts) {
     }
 
     doc.font(fonts.reg).text(snoOf(it, idx), colX.sno + 2, y, { width: COLUMNS.sno.width - 4, align: COLUMNS.sno.align });
-    doc.font(fonts.bold).text(it.part_no || '-', colX.code + 2, y, { width: COLUMNS.code.width - 4, align: COLUMNS.code.align });
+    doc.font(fonts.bold).text((it.print_part_no || it.part_no) || '-', colX.code + 2, y, { width: COLUMNS.code.width - 4, align: COLUMNS.code.align });
     doc.font(fonts.reg).text(it.hsn_sac || '', colX.hsn + 2, y, { width: COLUMNS.hsn.width - 4, align: COLUMNS.hsn.align });
     doc.text(it.description || '', colX.desc + 2, y, { width: COLUMNS.desc.width - 4, align: COLUMNS.desc.align });
     doc.text(String(it.qty), colX.qty + 2, y, { width: COLUMNS.qty.width - 4, align: COLUMNS.qty.align });

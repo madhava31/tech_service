@@ -6,6 +6,7 @@ import { resolveUserId } from '../db/inventorySchema.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
 import { dcStockReady, applyOrderStock, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { syncInvoiceReports, isInvoiceReport } from '../sales/invoiceReports.js';
+import { savePrintNumber, partNumbersReady } from '../products/partNumbers.js';
 import { syncReportInvoice, removeReportInvoices, resyncReportInvoices } from '../sales/reportInvoice.js';
 import { removeInvoiceRecord } from '../quotations/invoices.js';
 import { addInvoicePrefixCondition, PREFIX_SQL } from '../sales/invoicePrefix.js';
@@ -388,6 +389,7 @@ router.get('/source-doc/:type/:id', requireAuth, async (req, res) => {
         id: qi.id,
         productId: qi.product_id,
         partNo: qi.part_no || '',
+        printPartNo: qi.print_part_no || null,
         description: qi.description || '',
         hsnSac: qi.hsn_sac || '',
         unit: qi.unit || 'Nos',
@@ -570,6 +572,7 @@ router.get('/:id', requireAuth, async (req, res) => {
         id: it.id,
         product_id: it.product_id,
         part_number_snapshot: it.part_number_snapshot || it.part_no || '',
+        print_part_no: it.print_part_no || null,
         description_snapshot: it.description_snapshot || it.description || '',
         hsn_code_snapshot: it.hsn_code_snapshot || it.hsn_sac || '',
         quantity: Number(it.quantity || 0),
@@ -677,6 +680,7 @@ router.post('/', requireAuth, async (req, res) => {
       processedItems.push({
         productId: prodId,
         partNo,
+        printPartNo: it.printPartNo || null,
         description,
         hsnCode,
         quantity: qty,
@@ -756,6 +760,7 @@ router.post('/', requireAuth, async (req, res) => {
         it.unitPrice,
         it.totalPrice
       );
+      await savePrintNumber('sale_report_item', 'id = (SELECT MAX(id) FROM sale_report_item WHERE sale_report_id = ?)', [reportId], it.printPartNo, it.partNo);
     }
 
     // Stock (migration 024): the report is handled from now on; confirmed straight away, its goods leave the warehouse.
@@ -825,6 +830,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       processedItems.push({
         productId: prodId,
         partNo: it.partNo || '',
+        printPartNo: it.printPartNo || null,
         description: it.description || '',
         hsnCode: it.hsnSac || '',
         quantity: qty,
@@ -900,6 +906,7 @@ router.put('/:id', requireAuth, async (req, res) => {
         it.unitPrice,
         it.totalPrice
       );
+      await savePrintNumber('sale_report_item', 'id = (SELECT MAX(id) FROM sale_report_item WHERE sale_report_id = ?)', [reportId], it.printPartNo, it.partNo);
     }
     // The challans this report covers (a report without a quotation); a draft never moves stock.
     if ((await dcStockReady()) && dcIdsOf(req.body) !== undefined) {

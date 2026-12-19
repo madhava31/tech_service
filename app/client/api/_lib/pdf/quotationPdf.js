@@ -264,7 +264,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
       doc.fontSize(8);
     }
     doc.font(B);
-    const hCode = doc.heightOfString(String(it.part_no || '-'), { width: STD.code.w - 4 });
+    const hCode = doc.heightOfString(String((it.print_part_no || it.part_no) || '-'), { width: STD.code.w - 4 });
     doc.font(R);
     const hHsn = doc.heightOfString(String(it.hsn_sac || ''), { width: STD.hsn.w - 4 });
     return Math.max(30, h + 10, hCode + 10, hHsn + 10);
@@ -290,7 +290,7 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
     const top = atY + 4;
     const cell = (key, text, font = R, size = 8) => doc.font(font).fontSize(size).fillColor('#000').text(text, STD[key].x + 2, top, { width: STD[key].w - 4, align: STD[key].align });
     cell('sno', snoOf(it, idx));
-    cell('code', String(it.part_no || '-'), B);
+    cell('code', String((it.print_part_no || it.part_no) || '-'), B);
     cell('hsn', String(it.hsn_sac || ''));
     const qty = Number(it.qty);
     cell('qty', Number.isInteger(qty) ? String(qty) : fixed2(qty));
@@ -409,12 +409,12 @@ export function streamQuotationPdfV2(res, { quotation, items, settings = {} }) {
         for (const f of feats) descH += featureHeight(doc, f, dw, { regular: R, bold: B });
         doc.font(font).fontSize(8.5);
       }
-      const h = Math.max(descH, doc.heightOfString(String(it.part_no || ''), { width: IW[1] - 2 * PAD }), doc.heightOfString(unitText, { width: IW[3] - 2 * PAD })) + 2 * PAD + 2;
+      const h = Math.max(descH, doc.heightOfString(String((it.print_part_no || it.part_no) || ''), { width: IW[1] - 2 * PAD }), doc.heightOfString(unitText, { width: IW[3] - 2 * PAD })) + 2 * PAD + 2;
       if (ty + h > BOTTOM) { doc.addPage(); ty = header(M); }
       grid(ty, h);
       doc.font(font).fontSize(8.5).fillColor('#000');
       doc.text(snoOf(it, n), IX[0] + PAD, ty + PAD + 1, { width: IW[0] - 2 * PAD });
-      doc.text(String(it.part_no || ''), IX[1] + PAD, ty + PAD + 1, { width: IW[1] - 2 * PAD });
+      doc.text(String((it.print_part_no || it.part_no) || ''), IX[1] + PAD, ty + PAD + 1, { width: IW[1] - 2 * PAD });
       doc.text(String(Number(it.qty) % 1 === 0 ? Number(it.qty) : fixed2(it.qty)), IX[2] + PAD, ty + PAD + 1, { width: IW[2] - 2 * PAD });
       doc.text(unitText, IX[3] + PAD, ty + PAD + 1, { width: IW[3] - 2 * PAD });
       doc.text(desc, IX[4] + PAD, ty + PAD + 1, { width: dw });

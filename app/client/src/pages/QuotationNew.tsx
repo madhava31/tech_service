@@ -14,6 +14,8 @@ import { isPerItemGst, lineGstFigures, lineRate, type GstMode } from '../lib/quo
 import StockAnalysisWidget from '../components/StockAnalysisWidget';
 import { boldRuns, toggleBold } from '../lib/boldText';
 import { inSeries } from '../lib/quotationSeries';
+import { findByNumber, storedPrint } from '../lib/partNumbers';
+import PartNumberChoice from '../components/PartNumberChoice';
 
 // A stable key per line, so a line keeps its own state when the lines are re-ordered.
 let lineKeySeq = 0;
@@ -599,11 +601,13 @@ export default function QuotationNew() {
 
   function pickProductForItem(idx: number, partNo: string) {
     const trimmed = partNo.trim();
-    const p = products.find((pr) => pr.part_no.toUpperCase() === trimmed.toUpperCase());
+    const p = findByNumber(products, trimmed);
     if (p) {
       updateItem(idx, {
         product_id: p.id,
         part_no: p.part_no,
+        // Typing the new number prints the new number.
+        print_part_no: p.new_part_no && p.new_part_no.toUpperCase() === trimmed.toUpperCase() && p.part_no.toUpperCase() !== trimmed.toUpperCase() ? storedPrint(p, 'new') : null,
         description: p.description,
         hsn_sac: p.hsn_sac || '',
         actual_unit_price: p.default_price,
@@ -621,7 +625,8 @@ export default function QuotationNew() {
     const p = products.find(
       (pr) =>
         pr.description.toLowerCase() === trimmed.toLowerCase() ||
-        pr.part_no.toUpperCase() === trimmed.toUpperCase()
+        pr.part_no.toUpperCase() === trimmed.toUpperCase() ||
+        (pr.new_part_no || '').toUpperCase() === trimmed.toUpperCase()
     );
     if (p) {
       updateItem(idx, {
@@ -916,6 +921,7 @@ export default function QuotationNew() {
           return {
             product_id: it.product_id || null,
             part_no: it.part_no || null,
+            print_part_no: it.print_part_no || null,
             description: it.description || '',
             hsn_sac: it.hsn_sac || null,
             make: it.make || null,
@@ -1551,13 +1557,19 @@ export default function QuotationNew() {
                       <div className="ts-fld">
                         <label>Item code</label>
                         <EditableCombo
-                          options={products.map((p) => ({ value: p.part_no, label: `${p.part_no} — ${p.description}` }))}
+                          options={products.flatMap((p) => [{ value: p.part_no, label: `${p.part_no} — ${p.description}` }, ...(p.new_part_no ? [{ value: p.new_part_no, label: `${p.new_part_no} (new; old ${p.part_no}) — ${p.description}` }] : [])])}
                           value={it.part_no || ''}
                           onTextChange={(t) => updateItem(idx, { part_no: t })}
                           onPick={(v) => pickProductForItem(idx, v)}
-                          onCommit={(t) => { if (!items[idx]?.product_id && products.some((p) => p.part_no.toUpperCase() === t.trim().toUpperCase())) pickProductForItem(idx, t); }}
+                          onCommit={(t) => { if (!items[idx]?.product_id && findByNumber(products, t)) pickProductForItem(idx, t); }}
                           placeholder="Part no…"
                           ariaLabel={`Item code of line item ${idx + 1}`}
+                        />
+                        <PartNumberChoice
+                          product={products.find((p) => p.id === it.product_id)}
+                          printed={it.print_part_no}
+                          onPrint={(t) => updateItem(idx, { print_part_no: t })}
+                          onProduct={(np) => setProducts((prev) => prev.map((p) => (p.id === np.id ? np : p)))}
                         />
                       </div>
                       <div className="ts-fld">

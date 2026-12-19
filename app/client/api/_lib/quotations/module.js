@@ -1,6 +1,7 @@
 import db from '../db/index.js';
 import { quotationUnitReady, cleanUnit } from './quotationUnit.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
+import { findProductByNumber } from '../products/partNumbers.js';
 
 // Quotation module (migration 002): catalogue-only lines, TS/<FY>/<6-digit> numbering, editable
 // terms printed exactly as saved, and a snapshot of each product's name and key features.
@@ -78,7 +79,7 @@ export async function buildQuotation(body) {
     const it = lines[i] || {};
     const partNo = String(it.part_no ?? '').trim();
     if (!partNo) fail(`Line ${n}: select a part number.`);
-    const product = await db.prepare(`SELECT * FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo);
+    const product = await findProductByNumber(partNo, '*');
     if (!product) fail(`Line ${n}: part number ${partNo} is not in the product catalogue.`);
     const features = cleanFeatures(product.key_features);
     const qty = Number(it.qty);

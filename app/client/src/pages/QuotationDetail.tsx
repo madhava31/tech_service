@@ -809,7 +809,7 @@ It cannot be undone.`)) return;
                 return (
                   <tr key={it.id} className="border-b border-line">
                     <td className="p-2.5 text-subtle">{snoOf(it, rowIdx)}</td>
-                    <td className="p-2.5 font-mono text-[12px] text-fg">{it.part_no || '-'}</td>
+                    <td className="p-2.5 font-mono text-[12px] text-fg">{it.print_part_no || it.part_no || '-'}</td>
                     <td className="p-2.5 text-subtle">{it.hsn_sac || '-'}</td>
                     <td className="p-2.5 text-fg">
                       <div className={it.is_main ? 'font-semibold' : undefined}>{it.description}</div>

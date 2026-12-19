@@ -234,7 +234,7 @@ export function POReceivedModal({
                   <input type="checkbox" checked={r.checked} onChange={(e) => setRow(r.id, { checked: e.target.checked })} aria-label={`Item ${it.part_no || it.description} ordered`} />
                   <div className="min-w-0">
                     <div className="truncate text-[13px] text-fg">{it.description}</div>
-                    <div className="truncate font-mono text-[11px] text-faint">{it.part_no || '-'}</div>
+                    <div className="truncate font-mono text-[11px] text-faint">{it.print_part_no || it.part_no || '-'}</div>
                     {before ? <div className="text-[11px] text-faint">Ordered so far on earlier POs: {before}</div> : null}
                     {over ? <div className="text-[11px] text-bad">More than the quoted {it.qty}</div> : null}
                   </div>

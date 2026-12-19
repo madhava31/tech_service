@@ -68,7 +68,7 @@ export default function PerformaInvoiceEdit() {
         setLines(
           (p.items || []).map((it) => ({
             key: newKey(),
-            part_no: it.part_no || '',
+            part_no: it.print_part_no || it.part_no || '',
             description: it.description || it.product_name || '',
             hsn_sac: it.hsn_sac || '',
             make: it.make || '',

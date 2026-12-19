@@ -5,6 +5,7 @@ import { streamQuotationPdfV2 } from '../pdf/quotationPdf.js';
 import { applyLetterhead } from '../quotations/letterhead.js';
 import { quotationUnitReady, cleanUnit, quotationItemsWithUnit } from '../quotations/quotationUnit.js';
 import { lineGstFigures, lineGstReady, isPerItemRequest } from '../quotations/lineGst.js';
+import { findProductByNumber, savePrintNumber } from '../products/partNumbers.js';
 import { requireQuotationModule, buildQuotation, nextQuotationNumber, headerValues, insertItems, cleanFeatures } from '../quotations/module.js';
 import apiCache from '../cache/apiCache.js';
 import { sendRouteError } from '../http/errors.js';
@@ -844,12 +845,12 @@ router.post('/', moduleGuard, async (req, res) => {
             // The line's part number was changed to another catalogue product's: the line follows the part number, so its
             // stock, waiting orders and invoices use that product (not the one the line was first linked to).
             if (existingProd && partNo && String(existingProd.part_no).trim().toUpperCase() !== partNo.toUpperCase()) {
-              const byPart = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo);
+              const byPart = await findProductByNumber(partNo);
               if (byPart) existingProd = byPart;
             }
           }
           if (!existingProd) {
-            existingProd = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(finalPart);
+            existingProd = await findProductByNumber(finalPart);
           }
           if (!existingProd) {
             const desc = (it.description && String(it.description).trim()) ? String(it.description).trim() : finalPart;
@@ -891,6 +892,7 @@ router.post('/', moduleGuard, async (req, res) => {
           ...(withUnit ? [cleanUnit(it.unit)] : []),
           ...(withLineGst ? [perItem ? it.tax_percent : null] : [])
         );
+        await savePrintNumber('quotation_item', 'id = (SELECT MAX(id) FROM quotation_item WHERE quotation_id = ?)', [qId], it.print_part_no, partNo);
 
         // Update product master default price when modified in quotation
         if (itemPrice > 0) {
@@ -1043,12 +1045,12 @@ router.put('/:id', moduleGuard, async (req, res) => {
             // The line's part number was changed to another catalogue product's: the line follows the part number, so its
             // stock, waiting orders and invoices use that product (not the one the line was first linked to).
             if (existingProd && partNo && String(existingProd.part_no).trim().toUpperCase() !== partNo.toUpperCase()) {
-              const byPart = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo);
+              const byPart = await findProductByNumber(partNo);
               if (byPart) existingProd = byPart;
             }
           }
           if (!existingProd) {
-            existingProd = await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(finalPart);
+            existingProd = await findProductByNumber(finalPart);
           }
           if (!existingProd) {
             const desc = (it.description && String(it.description).trim()) ? String(it.description).trim() : finalPart;
@@ -1090,6 +1092,7 @@ router.put('/:id', moduleGuard, async (req, res) => {
           ...(withUnit ? [cleanUnit(it.unit)] : []),
           ...(withLineGst ? [perItem ? it.tax_percent : null] : [])
         );
+        await savePrintNumber('quotation_item', 'id = (SELECT MAX(id) FROM quotation_item WHERE quotation_id = ?)', [req.params.id], it.print_part_no, partNo);
 
         // Update product master default price when modified in quotation
         if (itemPrice > 0) {

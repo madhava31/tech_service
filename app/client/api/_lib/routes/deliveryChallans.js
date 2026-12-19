@@ -7,6 +7,7 @@ import { streamDeliveryChallanPdf, streamBlankDeliveryChallanPdf } from '../pdf/
 import { dcStockReady, applyOrderStock, dcScope, saleReportScope, quotationStockOut, REF } from '../stock/orderStock.js';
 import { resolveUserId } from '../db/inventorySchema.js';
 import { generateExcelBuffer } from './export.js';
+import { partNumbersReady, findProductByNumber } from '../products/partNumbers.js';
 
 // Delivery challans: from a quotation (pre-filled) or typed manually. A challan stores a snapshot of
 // everything it prints and never carries a price. Visibility follows quotations: a sales person sees
@@ -53,7 +54,7 @@ async function findChallan(req, id) {
   const withStock = await dcStockReady();
   dc.items = await db
     .prepare(
-      `SELECT id, line_no, product_id, part_no, description, qty${withStock ? ', COALESCE(returned_qty, 0)::float8 AS returned_qty' : ''}
+      `SELECT id, line_no, product_id, part_no, description, qty${(await partNumbersReady()) ? ', print_part_no' : ''}${withStock ? ', COALESCE(returned_qty, 0)::float8 AS returned_qty' : ''}
          FROM delivery_challan_item WHERE delivery_challan_id = ? ORDER BY line_no`
     )
     .all(dc.id);
@@ -135,8 +136,9 @@ async function readChallan(req, body, existing) {
     const qty = Number(it.qty);
     if (!Number.isFinite(qty) || qty <= 0) fail(`Item ${n}: quantity must be more than 0.`);
     const partNo = text(it.part_no) || null;
-    const product = partNo ? await db.prepare(`SELECT id FROM product WHERE UPPER(part_no) = UPPER(?)`).get(partNo) : null;
-    items.push({ line_no: n, product_id: product?.id ?? null, part_no: partNo, description, qty });
+    const product = partNo ? await findProductByNumber(partNo) : null;
+    const printNo = text(it.print_part_no).slice(0, 100) || null;
+    items.push({ line_no: n, product_id: product?.id ?? null, part_no: partNo, print_part_no: printNo && printNo.toUpperCase() !== String(partNo || '').toUpperCase() ? printNo : null, description, qty });
   }
 
   // The source quotation is fixed when the challan is created; edits keep it.
@@ -187,8 +189,9 @@ async function readChallan(req, body, existing) {
 
 async function saveItems(challanId, items) {
   await db.prepare(`DELETE FROM delivery_challan_item WHERE delivery_challan_id = ?`).run(challanId);
-  const insert = db.prepare(`INSERT INTO delivery_challan_item (delivery_challan_id, line_no, product_id, part_no, description, qty) VALUES (?, ?, ?, ?, ?, ?)`);
-  for (const it of items) await insert.run(challanId, it.line_no, it.product_id, it.part_no, it.description, it.qty);
+  const withPrint = await partNumbersReady();
+  const insert = db.prepare(`INSERT INTO delivery_challan_item (delivery_challan_id, line_no, product_id, part_no, description, qty${withPrint ? ', print_part_no' : ''}) VALUES (?, ?, ?, ?, ?, ?${withPrint ? ', ?' : ''})`);
+  for (const it of items) await insert.run(challanId, it.line_no, it.product_id, it.part_no, it.description, it.qty, ...(withPrint ? [it.print_part_no] : []));
 }
 
 /**
@@ -279,7 +282,7 @@ router.get('/export.xlsx', async (req, res) => {
     const rows = await db
       .prepare(
         `SELECT dc.number, to_char(dc.date, 'DD-MM-YYYY') AS date, CASE dc.challan_type WHEN 'returnable' THEN 'Returnable' ELSE 'Non returnable' END AS type,
-                dc.customer_name, dc.quotation_number, i.part_no, i.description, i.qty::float8 AS qty,
+                dc.customer_name, dc.quotation_number, ${(await partNumbersReady()) ? 'COALESCE(i.print_part_no, i.part_no)' : 'i.part_no'} AS part_no, i.description, i.qty::float8 AS qty,
                 ${withStock ? 'i.returned_qty::float8' : '0'} AS returned_qty, u.username AS created_by
            FROM delivery_challan dc
            LEFT JOIN quotation q ON q.id = dc.quotation_id
@@ -315,7 +318,7 @@ router.get('/from-quotation/:quotationId', async (req, res) => {
   try {
     const q = await visibleQuotation(req, req.params.quotationId);
     if (!q) return res.status(404).json({ error: 'Quotation not found' });
-    const items = await db.prepare(`SELECT part_no, COALESCE(product_name, description) AS description, qty FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(q.id);
+    const items = await db.prepare(`SELECT part_no, ${(await partNumbersReady()) ? 'print_part_no, ' : ''}COALESCE(product_name, description) AS description, qty FROM quotation_item WHERE quotation_id = ? ORDER BY id`).all(q.id);
     // The customer's PO (supplier POs from procurement carry a supplier_id).
     const po = await db.prepare(`SELECT date, client_po_ref FROM purchase_order WHERE quotation_id = ? AND supplier_id IS NULL ORDER BY id DESC LIMIT 1`).get(q.id);
     const pi = await db.prepare(`SELECT number FROM performa_invoice WHERE quotation_id = ? ORDER BY id DESC LIMIT 1`).get(q.id);
@@ -333,7 +336,7 @@ router.get('/from-quotation/:quotationId', async (req, res) => {
       work_order_no: po?.client_po_ref || '',
       job: q.opportunity_ref || '',
       remarks: `Against quotation ${q.number}`,
-      items: items.map((it) => ({ part_no: it.part_no || '', description: it.description || '', qty: Number(it.qty) })),
+      items: items.map((it) => ({ part_no: it.part_no || '', print_part_no: it.print_part_no || null, description: it.description || '', qty: Number(it.qty) })),
     });
   } catch (err) {
     sendRouteError(res, err, 500, 'Unable to prepare the delivery challan. Please try again.');
@@ -349,9 +352,16 @@ router.post('/stock-check', async (req, res) => {
     const parts = [...new Set((Array.isArray(req.body?.part_nos) ? req.body.part_nos : []).map((p) => String(p || '').trim()).filter(Boolean))].slice(0, 200);
     const wid = Number(req.body?.warehouse_id) || null;
     const products = parts.length
-      ? await db.prepare(`SELECT id, part_no FROM product WHERE UPPER(part_no) = ANY(?::text[])`).all(`{${parts.map((p) => `"${p.toUpperCase().replace(/["\\]/g, '')}"`).join(',')}}`)
+      ? await (async () => {
+          const arr = `{${parts.map((p) => `"${p.toUpperCase().replace(/["\\]/g, '')}"`).join(',')}}`;
+          return (await partNumbersReady())
+            ? db.prepare(`SELECT id, part_no, new_part_no FROM product WHERE UPPER(part_no) = ANY(?::text[]) OR UPPER(new_part_no) = ANY(?::text[])`).all(arr, arr)
+            : db.prepare(`SELECT id, part_no FROM product WHERE UPPER(part_no) = ANY(?::text[])`).all(arr);
+        })()
       : [];
-    const byPart = new Map(products.map((p) => [String(p.part_no).toUpperCase(), Number(p.id)]));
+    const byPart = new Map();
+    for (const p of products) { if (p.new_part_no) byPart.set(String(p.new_part_no).toUpperCase(), Number(p.id)); }
+    for (const p of products) byPart.set(String(p.part_no).toUpperCase(), Number(p.id));
     const stock = new Map();
     if (wid && products.length) {
       const rows = await db

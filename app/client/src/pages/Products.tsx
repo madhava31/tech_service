@@ -1,3 +1,4 @@
+import PartNumberChoice from '../components/PartNumberChoice';
 import { useEffect, useMemo, useState } from 'react';
 import { DownloadLink } from '../components/DownloadLink';
 import { Link } from 'react-router-dom';
@@ -113,7 +114,7 @@ export default function Products() {
     const q = search.trim().toLowerCase();
     return products.filter(
       (p) =>
-        (!q || p.description.toLowerCase().includes(q) || p.part_no.toLowerCase().includes(q)) &&
+        (!q || p.description.toLowerCase().includes(q) || p.part_no.toLowerCase().includes(q) || (p.new_part_no || '').toLowerCase().includes(q)) &&
         (!makeFilter || (p.make || '').toLowerCase() === makeFilter.toLowerCase())
     );
   }, [products, search, makeFilter]);
@@ -317,6 +318,11 @@ export default function Products() {
                       <Link to={`/products/${p.id}/intelligence`} className="text-fg hover:underline font-mono text-[12px]">
                         {p.part_no}
                       </Link>
+                      {p.new_part_no ? (
+                        <div className="text-[11.5px] text-subtle font-mono" title="The new part number of this product">New: {p.new_part_no}</div>
+                      ) : (
+                        <PartNumberChoice product={p} onPrint={() => {}} onProduct={(np) => setProducts((prev) => prev.map((x) => (x.id === np.id ? np : x)))} />
+                      )}
                     </td>
                     <td className="p-[11px_10px] text-fg font-medium">
                       <div className="flex items-center gap-1.5 flex-wrap">
