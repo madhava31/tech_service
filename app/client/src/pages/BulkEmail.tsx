@@ -83,15 +83,42 @@ export default function BulkEmail() {
     }
   };
 
+  // The addresses typed in the "Type email addresses" box: separated by commas, semicolons, spaces or new lines.
+  const typed = useMemo(() => {
+    const parts = oneTo.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+    const seen = new Set<string>();
+    const unique = parts.filter((x) => (seen.has(x.toLowerCase()) ? false : (seen.add(x.toLowerCase()), true)));
+    return { good: unique.filter((x) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x)), bad: unique.filter((x) => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x)) };
+  }, [oneTo]);
+
+  // Each typed address gets its own email, so nobody sees another address.
   const sendOne = async () => {
     if (!ready()) return;
-    if (!oneTo.trim()) { setError('Type the email address to send to.'); return; }
-    if (!window.confirm(`Send "${subject.trim()}" to ${oneTo.trim()} from ${sender}?${data?.simulated ? '\n\nNo mail provider is connected: nothing will really be sent.' : ''}`)) return;
-    setBusy('one');
+    if (!typed.good.length) { setError('Type at least one email address.'); return; }
+    if (typed.bad.length) { setError(`These are not email addresses: ${typed.bad.join(', ')}`); return; }
+    if (typed.good.length > 100) { setError('At most 100 addresses at a time.'); return; }
+    if (!window.confirm(`Send "${subject.trim()}" separately to ${typed.good.length} ${typed.good.length === 1 ? 'address' : 'addresses'} from ${sender}?\n\n${typed.good.slice(0, 10).join('\n')}${typed.good.length > 10 ? `\n…and ${typed.good.length - 10} more` : ''}${data?.simulated ? '\n\nNo mail provider is connected: nothing will really be sent.' : ''}`)) return;
+    setResults([]);
+    setBusy('Sending… keep this page open.');
+    const batchId = `one-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const done: BulkEmailResult[] = [];
     try {
-      const batchId = `one-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      const r = await api.bulkEmail.sendOne({ ...(await content()), batchId, to: oneTo.trim(), name: oneCustomer?.name, contact: oneCustomer?.contact_person });
-      setNote(r.simulated ? 'Simulated only: no email was sent. A real mail provider is not connected.' : `Email sent to ${oneTo.trim()}.`);
+      const body = await content();
+      for (let i = 0; i < typed.good.length; i++) {
+        setBusy(`Sending ${i + 1} of ${typed.good.length}… keep this page open.`);
+        const to = typed.good[i];
+        try {
+          const r = await api.bulkEmail.sendOne({ ...body, batchId: `${batchId}-${i}`, to, name: oneCustomer?.name, contact: oneCustomer?.contact_person });
+          done.push({ companyId: i, name: to, status: r.simulated ? 'SIMULATED_NOT_SENT' : 'SENT' });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Could not send';
+          done.push({ companyId: i, name: to, status: 'FAILED', error: msg });
+          if (/daily limit/i.test(msg)) break;
+        }
+        setResults([...done]);
+      }
+      const ok = done.filter((x) => x.status === 'SENT' || x.status === 'SIMULATED_NOT_SENT').length;
+      setNote(`Finished: ${ok} of ${typed.good.length} ${data?.simulated ? 'simulated (nothing was really sent)' : 'sent'}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send the email.');
     } finally {
@@ -244,17 +271,17 @@ export default function BulkEmail() {
       {data?.simulated && <div className="ts-warnbox">No mail provider is connected, so sending is only simulated: nothing reaches the customers.</div>}
       {error && <div className="ts-warnbox">{error}</div>}
       {note && <div className="ts-card ts-white text-[13.5px]">{note}</div>}
-      {busy && !['test', 'one', 'sheet', 'save-sheet'].includes(busy) && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
+      {busy && !['test', 'sheet', 'save-sheet'].includes(busy) && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
 
       <div className="flex gap-2">
         <button type="button" className={`ts-btn ts-xs ${mode === 'many' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('many')}>Many customers</button>
-        <button type="button" className={`ts-btn ts-xs ${mode === 'one' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('one')}>Single email</button>
+        <button type="button" className={`ts-btn ts-xs ${mode === 'one' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('one')}>Type email addresses</button>
         <button type="button" className={`ts-btn ts-xs ${mode === 'file' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('file')}>From an Excel file</button>
       </div>
 
       {mode === 'one' && (
         <section className="ts-card ts-white flex flex-col gap-3">
-          <b>1. Send to</b>
+          <b>1. Send to (type the addresses)</b>
           <div className="ts-fld">
             <label htmlFor="be-one-customer">Customer (optional)</label>
             <select id="be-one-customer" className="ts-fi ts-sel" value={oneId} onChange={(e) => { setOneId(e.target.value); setAdding(null); setOneTo(data?.customers.find((c) => String(c.id) === e.target.value)?.emails.join(', ') ?? ''); }}>
@@ -263,8 +290,13 @@ export default function BulkEmail() {
             </select>
           </div>
           <div className="ts-fld">
-            <label htmlFor="be-one-to">Email address</label>
-            <input id="be-one-to" className="ts-fi" value={oneTo} onChange={(e) => setOneTo(e.target.value)} placeholder="name@company.com" />
+            <label htmlFor="be-one-to">Email addresses</label>
+            <textarea id="be-one-to" className="ts-fi" rows={3} style={{ height: 'auto', resize: 'vertical' }} value={oneTo} onChange={(e) => setOneTo(e.target.value)} placeholder="name@company.com, other@company.com, third@company.com" />
+            <small className="ts-hint">
+              Type one or many addresses, separated by commas. Each address gets its own email, so nobody sees another address.
+              {typed.good.length > 0 && ` ${typed.good.length} ${typed.good.length === 1 ? 'address' : 'addresses'}.`}
+              {typed.bad.length > 0 && <span className="text-bad"> Not an email address: {typed.bad.join(', ')}</span>}
+            </small>
             {oneCustomer && !oneCustomer.emails.length && oneTo.includes('@') && (
               <small className="ts-hint">
                 {oneCustomer.name} has no email saved.{' '}
@@ -379,7 +411,7 @@ export default function BulkEmail() {
             ? <button type="button" className="ts-btn ts-dark" onClick={sendSheet} disabled={!!busy || !data?.configured || !sheetChosen.length}>Send to {sheetChosen.length} from the file</button>
             : mode === 'many'
             ? <button type="button" className="ts-btn ts-dark" onClick={sendAll} disabled={!!busy || !data?.configured || !chosen.length}>Send to {chosen.length} {chosen.length === 1 ? 'customer' : 'customers'}</button>
-            : <button type="button" className="ts-btn ts-dark" onClick={sendOne} disabled={!!busy || !data?.configured || !oneTo.trim()}>{busy === 'one' ? 'Sending…' : 'Send email'}</button>}
+            : <button type="button" className="ts-btn ts-dark" onClick={sendOne} disabled={!!busy || !data?.configured || !typed.good.length}>Send to {typed.good.length} {typed.good.length === 1 ? 'address' : 'addresses'}</button>}
         </div>
         {data && <small className="ts-hint">{data.sentLastDay} sent in the last 24 hours, limit {data.perDay}.</small>}
         {problems.length > 0 && (
