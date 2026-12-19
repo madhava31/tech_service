@@ -486,10 +486,10 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
             </Card>
             <Card className="ts-card !p-0 lg:col-span-4 !border-0">
               <CardHeader className="p-5 pb-3">
-                <CardTitle className="m-0 text-[15px] font-medium text-fg">Top Customers</CardTitle>
+                <CardTitle className="m-0 text-[15px] font-medium text-fg">Top {summary.topCompanies.length > 10 ? `${summary.topCompanies.length} ` : ''}Customers</CardTitle>
                 <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Highest revenue accounts in {year}.</CardDescription>
               </CardHeader>
-              <CardContent className="p-5 pt-0">
+              <CardContent className="p-5 pt-0 max-h-[640px] overflow-y-auto">
                 <HorizontalBarChart
                   data={summary.topCompanies.map((c) => ({ label: c.name, sublabel: `${c.invoices} ${c.invoices === 1 ? 'invoice' : 'invoices'}`, value: c.revenue }))}
                   color="rgb(var(--chart-fill))"
@@ -501,10 +501,10 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <Card className="ts-card !p-0 lg:col-span-7 !border-0">
               <CardHeader className="p-5 pb-3">
-                <CardTitle className="m-0 text-[15px] font-medium text-fg">Top Products</CardTitle>
+                <CardTitle className="m-0 text-[15px] font-medium text-fg">Top {summary.topProducts.length > 10 ? `${summary.topProducts.length} ` : ''}Products</CardTitle>
                 <CardDescription className="ts-muted m-0 mt-1 text-[13.5px]">Best-selling products by revenue in {year}.</CardDescription>
               </CardHeader>
-              <CardContent className="p-5 pt-0">
+              <CardContent className="p-5 pt-0 max-h-[640px] overflow-y-auto">
                 <HorizontalBarChart
                   data={summary.topProducts.map((p) => ({
                     label: p.description,

@@ -211,7 +211,7 @@ export async function getAnalysisSummary(year) {
                      SUM(total_amount) AS revenue,
                      COUNT(DISTINCT NULLIF(invoice_no, '')) AS invoices
               FROM analysis_record WHERE year = ?
-              GROUP BY company_name ORDER BY revenue DESC LIMIT 10`)
+              GROUP BY company_name ORDER BY revenue DESC LIMIT 30`)
     .all(year);
 
   const topProducts = await db
@@ -221,7 +221,7 @@ export async function getAnalysisSummary(year) {
                      COALESCE(SUM(qty), 0) AS qty
               FROM analysis_record WHERE year = ?
               GROUP BY COALESCE(NULLIF(part_no, ''), product_description)
-              ORDER BY revenue DESC LIMIT 10`)
+              ORDER BY revenue DESC LIMIT 30`)
     .all(year);
 
   const byState = await db
