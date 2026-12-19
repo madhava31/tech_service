@@ -148,12 +148,12 @@ type PeriodTabKey = 'thisMonth' | 'thisQuarter' | 'thisYear';
 export default function Dashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const currentYear = new Date().getFullYear();
-  // ?analysis=<year> shows that past year's sales from its uploaded Excel file instead of live data.
+  // ?analysis=<year> shows that year's sales (this year included) from its uploaded Excel file instead of live data.
   const analysisYear = Number(searchParams.get('analysis'));
-  const showAnalysis = Number.isInteger(analysisYear) && analysisYear >= 2000 && analysisYear < currentYear;
+  const showAnalysis = Number.isInteger(analysisYear) && analysisYear >= 2000 && analysisYear <= currentYear;
 
   if (showAnalysis) {
-    return <YearAnalysisView key={analysisYear} year={analysisYear} liveLabel={String(currentYear)} onExit={() => setSearchParams({})} />;
+    return <YearAnalysisView key={analysisYear} year={analysisYear} liveLabel={analysisYear === currentYear ? 'live' : String(currentYear)} onExit={() => setSearchParams({})} />;
   }
   return <LiveDashboard onOpenAnalysis={(year) => setSearchParams({ analysis: String(year) })} />;
 }

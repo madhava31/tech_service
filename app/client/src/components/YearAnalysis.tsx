@@ -162,11 +162,11 @@ export function YearAnalysisUploadDialog({
 
 const PICKER_YEAR_COUNT = 6;
 
-/** Past years offered in the picker: the last few years, plus any older year that has data stored. */
+/** Years offered in the picker: this year and the last few, plus any older year that has data stored. */
 function pickerYears(stored: StoredAnalysisYear[]) {
   const current = new Date().getFullYear();
   const years = new Set<number>();
-  for (let i = 1; i <= PICKER_YEAR_COUNT; i++) years.add(current - i);
+  for (let i = 0; i <= PICKER_YEAR_COUNT; i++) years.add(current - i);
   stored.forEach((s) => years.add(s.year));
   return [...years].sort((a, b) => b - a);
 }
@@ -241,7 +241,7 @@ export function PastYearAnalysisButton({
       {menuOpen && (
         <div
           role="menu"
-          className="ts-pop absolute left-0 top-12 z-50 min-w-[240px] p-1.5"
+          className="ts-pop absolute left-0 md:left-auto md:right-0 top-12 z-50 min-w-[240px] p-1.5"
         >
           <div className="px-2.5 py-1.5 mb-1">
             <span className="text-[12.5px] text-subtle">Choose a year</span>
@@ -370,7 +370,7 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
         <div>
           <h1 className="ts-title">{year} Analysis</h1>
           <p className="ts-muted m-0 mt-1.5 text-[14px]">
-            Revenue, customers and products from the imported {year} Excel file. Live {liveLabel} data is unchanged.
+            Revenue, customers and products from the imported {year} Excel file. {liveLabel === 'live' ? 'Live data is unchanged.' : `Live ${liveLabel} data is unchanged.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

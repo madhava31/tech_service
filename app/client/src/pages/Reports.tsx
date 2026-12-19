@@ -788,7 +788,7 @@ export default function Reports() {
             <div>
               <h3 className="m-0 text-[15px] font-medium text-fg">Past year analysis</h3>
               <p className="m-0 mt-1 text-[13px] text-subtle">
-                View a past year's sales (e.g. 2024 or 2025) from its Excel file without mixing it into the live data. Opens the stored file, or asks for one if none is saved.
+                View a year's sales (e.g. 2025, or 2026 so far) from its Excel file without mixing it into the live data. Opens the stored file, or asks for one if none is saved.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
