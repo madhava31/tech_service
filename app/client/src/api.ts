@@ -1899,6 +1899,15 @@ export const api = {
     openPdf: (id: number) => openPdfDocument(`/performa-invoices/${id}/pdf`),
   },
   dashboard: {
+    /** The full Top customers / Best-selling products list of the picked period (and its sale lines) as Excel. */
+    exportUrl: (kind: 'customers' | 'products', params?: { start?: string; end?: string; label?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.start) q.set('start', params.start);
+      if (params?.end) q.set('end', params.end);
+      if (params?.label) q.set('label', params.label);
+      const qs = q.toString();
+      return `${BASE}/dashboard/export/${kind}.xlsx${qs ? `?${qs}` : ''}`;
+    },
     get: (params?: { start?: string; end?: string; period?: string }, signal?: AbortSignal) => {
       const q = new URLSearchParams();
       if (params?.start) q.set('start', params.start);

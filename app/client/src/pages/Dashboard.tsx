@@ -25,6 +25,7 @@ import { Gauge } from '../components/ds/Gauge';
 import { RevenueBars } from '../components/ds/RevenueBars';
 import { CountUp } from '../components/ds/CountUp';
 import { lakh } from '../components/ds/format';
+import { DownloadLink } from '../components/DownloadLink';
 import { RevenueLineChart } from '../components/RevenueLineChart';
 import { PipelineDonutChart } from '../components/PipelineDonutChart';
 import { HorizontalBarChart } from '../components/HorizontalBarChart';
@@ -571,6 +572,7 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
       <div className="ts-grid ts-row3">
         <div className="ts-card ts-top-cust" style={{ ['--i' as string]: 6 }}>
           <div className="ts-rhead"><div className="ts-ch"><b>Top customers</b></div>
+            {(data?.topCompanies.length ?? 0) > 0 && <DownloadLink className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13, marginLeft: 'auto', marginRight: 12 }} download href={api.dashboard.exportUrl('customers', { start: currentRange.start, end: currentRange.end, label: currentRange.label })} title={`Download every customer of ${currentRange.label} with their sale lines as an Excel file`}>Export Excel</DownloadLink>}
             {(data?.topCompanies.length ?? 0) > 4 && <button type="button" className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13 }} onClick={() => setShowAllCos((v) => !v)}>{showAllCos ? 'Show less' : `View all (${data!.topCompanies.length}) →`}</button>}
           </div>
           <p className="ts-muted" style={{ margin: '2px 0 0', fontSize: 13 }}>Revenue · {currentRange.label}</p>
@@ -580,6 +582,7 @@ function LiveDashboard({ onOpenAnalysis }: { onOpenAnalysis: (year: number) => v
         </div>
         <div className="ts-card ts-top-prod" style={{ ['--i' as string]: 7 }}>
           <div className="ts-rhead"><div className="ts-ch"><b>Best-selling products</b></div>
+            {(data?.topProducts.length ?? 0) > 0 && <DownloadLink className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13, marginLeft: 'auto', marginRight: 12 }} download href={api.dashboard.exportUrl('products', { start: currentRange.start, end: currentRange.end, label: currentRange.label })} title={`Download every product sold in ${currentRange.label} with its sale lines as an Excel file`}>Export Excel</DownloadLink>}
             {(data?.topProducts.length ?? 0) > 4 && <button type="button" className="ts-muted underline-offset-2 hover:underline" style={{ fontSize: 13 }} onClick={() => setShowAllProds((v) => !v)}>{showAllProds ? 'Show less' : `View all (${data!.topProducts.length}) →`}</button>}
           </div>
           <p className="ts-muted" style={{ margin: '2px 0 0', fontSize: 13 }}>By revenue · {currentRange.label}</p>

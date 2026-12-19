@@ -5,6 +5,7 @@ import { classifyHealthStatus } from './companies.js';
 import { receivedValueSql, runWithFallback } from '../quotations/poValue.js';
 import { pendingSalesRequests } from '../integration/requestSchema.js';
 import { CUSTOMER_ORDERS, CUSTOMER_SALE_LINES } from '../customers/orders.js';
+import { generateExcelBuffer, sendExcelResponse } from './export.js';
 
 const router = Router();
 
@@ -246,6 +247,115 @@ router.get('/', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  }
+});
+
+// Excel downloads of the two lists on the dashboard (Top customers, Best-selling products): every customer or product of the
+// period picked on the dashboard, not only the few shown, and every sale line behind them.
+const MONEY = { align: 'right', type: 'currency', minWidth: 16 };
+const QTY = { align: 'right', type: 'number', minWidth: 10 };
+const LINE_COLUMNS = [
+  { header: 'Date', key: 'date', minWidth: 13 },
+  { header: 'Invoice', key: 'invoice_no', minWidth: 16 },
+  { header: 'Customer', key: 'company_name', minWidth: 34 },
+  { header: 'PO / reference', key: 'po_no', minWidth: 18 },
+  { header: 'Part number', key: 'part_no', minWidth: 18 },
+  { header: 'Description', key: 'product_description', minWidth: 44 },
+  { header: 'Qty', key: 'qty', ...QTY },
+  { header: 'Price', key: 'price', ...MONEY },
+  { header: 'Amount', key: 'total_amount', ...MONEY },
+];
+const periodFilters = (range, label) => ({
+  Period: String(label || '').slice(0, 40) || (range.start || range.end ? 'Custom' : 'All time'),
+  From: range.start ? range.start.split('-').reverse().join('-') : '',
+  To: range.end ? range.end.split('-').reverse().join('-') : '',
+});
+const num = (v) => (v === null || v === undefined ? null : Number(v));
+
+async function saleLines(range, orderBy) {
+  const sale = rangeAnd('sale_date', range);
+  const rows = await db
+    .prepare(
+      `SELECT to_char(sale_date, 'DD-MM-YYYY') AS date, invoice_no, company_name, po_no, part_no, product_description, qty, price, total_amount
+         FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0${sale.sql}
+        ORDER BY ${orderBy} LIMIT 100000`
+    )
+    .all(...sale.params);
+  return rows.map((r) => ({ ...r, qty: num(r.qty), price: num(r.price), total_amount: Number(r.total_amount) }));
+}
+
+router.get('/export/customers.xlsx', async (req, res) => {
+  try {
+    const range = rangeOf(req.query);
+    const sale = rangeAnd('sale_date', range);
+    const rows = await db
+      .prepare(
+        `SELECT company_name, SUM(total_amount)::float8 AS total, COUNT(*)::int AS orders,
+                to_char(MIN(sale_date), 'DD-MM-YYYY') AS first_order, to_char(MAX(sale_date), 'DD-MM-YYYY') AS last_order
+           FROM ${CUSTOMER_ORDERS} so WHERE needs_review = 0${sale.sql}
+          GROUP BY company_name ORDER BY total DESC`
+      )
+      .all(...sale.params);
+    const all = rows.reduce((a, r) => a + Number(r.total), 0);
+    const lines = await saleLines(range, 'company_name, sale_date, invoice_no');
+    const buffer = await generateExcelBuffer({
+      title: 'TECHNICON SERVICES — TOP CUSTOMERS',
+      sheetName: 'Top customers',
+      filters: periodFilters(range, req.query.label),
+      columns: [
+        { header: '#', key: 'rank', type: 'integer', minWidth: 6 },
+        { header: 'Customer', key: 'company_name', minWidth: 42 },
+        { header: 'Orders', key: 'orders', align: 'right', type: 'integer', minWidth: 10 },
+        { header: 'Revenue', key: 'total', ...MONEY },
+        { header: 'Share', key: 'share', align: 'right', type: 'percent', minWidth: 10 },
+        { header: 'First order', key: 'first_order', minWidth: 13 },
+        { header: 'Last order', key: 'last_order', minWidth: 13 },
+      ],
+      data: rows.map((r, i) => ({ rank: i + 1, company_name: r.company_name, orders: Number(r.orders), total: Number(r.total), share: all > 0 ? (Number(r.total) / all) * 100 : 0, first_order: r.first_order, last_order: r.last_order })),
+      extraSheets: [{ sheetName: 'Sales lines', title: 'TECHNICON SERVICES — SALES LINES OF THESE CUSTOMERS', columns: LINE_COLUMNS, data: lines }],
+    });
+    sendExcelResponse(res, buffer, `Top_customers_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (err) {
+    console.error('Top customers export failed:', err);
+    res.status(500).json({ error: 'Unable to export. Please try again.' });
+  }
+});
+
+router.get('/export/products.xlsx', async (req, res) => {
+  try {
+    const range = rangeOf(req.query);
+    const sale = rangeAnd('sale_date', range);
+    const rows = await db
+      .prepare(
+        `SELECT part_no, MAX(product_description) AS product_description, SUM(total_amount)::float8 AS total, SUM(qty)::float8 AS qty,
+                COUNT(DISTINCT company_name)::int AS customers, COUNT(DISTINCT NULLIF(invoice_no, ''))::int AS invoices
+           FROM ${CUSTOMER_SALE_LINES} sl WHERE needs_review = 0${sale.sql}
+          GROUP BY part_no ORDER BY total DESC`
+      )
+      .all(...sale.params);
+    const all = rows.reduce((a, r) => a + Number(r.total), 0);
+    const lines = await saleLines(range, 'part_no, sale_date, invoice_no');
+    const buffer = await generateExcelBuffer({
+      title: 'TECHNICON SERVICES — BEST-SELLING PRODUCTS',
+      sheetName: 'Best-selling products',
+      filters: periodFilters(range, req.query.label),
+      columns: [
+        { header: '#', key: 'rank', type: 'integer', minWidth: 6 },
+        { header: 'Part number', key: 'part_no', minWidth: 20 },
+        { header: 'Description', key: 'product_description', minWidth: 52 },
+        { header: 'Qty', key: 'qty', ...QTY },
+        { header: 'Revenue', key: 'total', ...MONEY },
+        { header: 'Share', key: 'share', align: 'right', type: 'percent', minWidth: 10 },
+        { header: 'Customers', key: 'customers', align: 'right', type: 'integer', minWidth: 11 },
+        { header: 'Invoices', key: 'invoices', align: 'right', type: 'integer', minWidth: 11 },
+      ],
+      data: rows.map((r, i) => ({ rank: i + 1, part_no: r.part_no || '', product_description: r.product_description || '', qty: num(r.qty), total: Number(r.total), share: all > 0 ? (Number(r.total) / all) * 100 : 0, customers: Number(r.customers), invoices: Number(r.invoices) })),
+      extraSheets: [{ sheetName: 'Sales lines', title: 'TECHNICON SERVICES — SALES LINES OF THESE PRODUCTS', columns: LINE_COLUMNS, data: lines }],
+    });
+    sendExcelResponse(res, buffer, `Best_selling_products_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (err) {
+    console.error('Best-selling products export failed:', err);
+    res.status(500).json({ error: 'Unable to export. Please try again.' });
   }
 });
 
