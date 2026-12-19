@@ -3,6 +3,7 @@ import {
   ArrowLeftIcon,
   BarChart3Icon,
   ChevronDownIcon,
+  FileDownIcon,
   FileSpreadsheetIcon,
   Loader2Icon,
   RefreshCwIcon,
@@ -11,6 +12,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { api, type StoredAnalysisYear, type YearAnalysisSummary, type YearAnalysisUploadResult } from '../api';
+import { DownloadLink } from './DownloadLink';
 import { RevenueLineChart } from './RevenueLineChart';
 import { HorizontalBarChart } from './HorizontalBarChart';
 import { YearPurchasesModal, type PurchasesTarget } from './YearPurchasesModal';
@@ -389,6 +391,10 @@ export function YearAnalysisView({ year, liveLabel, onExit }: { year: number; li
           </Button>
           {summary && (
             <>
+              <DownloadLink className="ts-btn ts-ghost" download href={api.analysis.exportUrl(year)} title={`Download the whole ${year} analysis as an Excel file: summary, months, every customer, product, state and sale line`}>
+                <FileDownIcon className="size-3.5" />
+                Export Excel
+              </DownloadLink>
               <Button
                 variant="outline"
                 size="sm"

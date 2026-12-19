@@ -2030,6 +2030,11 @@ export const api = {
       request<YearPurchases>(`/analysis/${year}/product?key=${encodeURIComponent(key)}`),
     state: (year: number, name: string) =>
       request<YearPurchases>(`/analysis/${year}/state?name=${encodeURIComponent(name)}`),
+    /** The whole analysis year as Excel (summary, months, every customer, product, state and sale line). */
+    exportUrl: (year: number) => `${BASE}/analysis/${year}/export.xlsx`,
+    /** The sales behind one customer, product (key) or state as Excel: what the pop-up shows. */
+    purchasesExportUrl: (year: number, kind: 'customer' | 'product' | 'state', id: string, title?: string) =>
+      `${BASE}/analysis/${year}/${kind}/export.xlsx?${kind === 'product' ? 'key' : 'name'}=${encodeURIComponent(id)}${title ? `&title=${encodeURIComponent(title)}` : ''}`,
     upload: async (year: number, file: File): Promise<YearAnalysisUploadResult> => {
       const formData = new FormData();
       formData.append('file', file);

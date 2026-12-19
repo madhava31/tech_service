@@ -12,6 +12,8 @@ import {
   getStateSales,
   deleteAnalysis,
 } from '../analysis/service.js';
+import { buildYearWorkbook, buildPurchasesWorkbook } from '../analysis/exportWorkbook.js';
+import { sendExcelResponse } from './export.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 const router = Router();
@@ -55,6 +57,32 @@ router.get('/:year/summary', async (req, res) => {
     sendError(res, err);
   }
 });
+
+// Excel downloads: the whole year, and the sales behind one customer, product or state (what the pop-up shows).
+router.get('/:year/export.xlsx', async (req, res) => {
+  try {
+    const year = parseYear(req.params.year);
+    sendExcelResponse(res, await buildYearWorkbook(year), `${year}_Analysis.xlsx`);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+const purchasesExport = (kind, load, label) => async (req, res) => {
+  try {
+    const year = parseYear(req.params.year);
+    const value = String(req.query[kind === 'product' ? 'key' : 'name'] || '');
+    const data = await load(year, value);
+    const name = String(req.query.title || value).slice(0, 80) || kind;
+    const file = `${year}_${label}_${name}`.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 100);
+    sendExcelResponse(res, await buildPurchasesWorkbook(data, { title: `${year} sales: ${name}`, sheetName: label }), `${file}.xlsx`);
+  } catch (err) {
+    sendError(res, err);
+  }
+};
+router.get('/:year/customer/export.xlsx', purchasesExport('customer', getCustomerPurchases, 'Customer'));
+router.get('/:year/product/export.xlsx', purchasesExport('product', getProductSales, 'Product'));
+router.get('/:year/state/export.xlsx', purchasesExport('state', getStateSales, 'State'));
 
 router.get('/:year/customer', async (req, res) => {
   try {

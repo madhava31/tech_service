@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2Icon, XIcon } from 'lucide-react';
+import { FileDownIcon, Loader2Icon, XIcon } from 'lucide-react';
+import { DownloadLink } from './DownloadLink';
 import { api, type YearPurchases } from '../api';
 
 const rupees = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -71,9 +72,16 @@ export function YearPurchasesModal({ year, target, onClose }: { year: number; ta
               {data && ` ${data.invoices} ${data.invoices === 1 ? 'invoice' : 'invoices'} · ${rupees(data.revenue)} in total.`}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="ts-btn ts-ghost ts-xs !px-2.5" aria-label="Close" autoFocus>
-            <XIcon className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {data && (
+              <DownloadLink className="ts-btn ts-ghost ts-xs" download href={api.analysis.purchasesExportUrl(year, kind, id, title)} title="Download these sales as an Excel file">
+                <FileDownIcon className="size-4" /> Export Excel
+              </DownloadLink>
+            )}
+            <button type="button" onClick={onClose} className="ts-btn ts-ghost ts-xs !px-2.5" aria-label="Close" autoFocus>
+              <XIcon className="size-4" />
+            </button>
+          </div>
         </div>
 
         {error ? (
