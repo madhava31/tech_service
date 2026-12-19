@@ -107,7 +107,8 @@ function table(ws, top, cols, rows, { bar = null, total = null, filter = false }
     cell.value = c.header;
     cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
     cell.fill = fill(NAVY);
-    cell.alignment = { vertical: 'middle', horizontal: c.align || 'left', wrapText: true };
+    // With a filter button on the right of the heading, a right-aligned title would sit under it: it is centred instead.
+    cell.alignment = { vertical: 'middle', horizontal: filter && c.align === 'right' ? 'center' : c.align || 'left', wrapText: true };
     cell.border = { ...box, bottom: { style: 'medium', color: { argb: GREEN } } };
     spanCells(ws, top, c, (cc) => { const x = ws.getCell(top, cc); x.fill = fill(NAVY); x.border = { ...box, bottom: { style: 'medium', color: { argb: GREEN } } }; });
   });
@@ -295,29 +296,46 @@ export async function buildYearWorkbook(year) {
     const t = table(ws, row + 1, cols, rows, { bar: barCol });
     row = t.last + 2;
   };
-  block('Top 10 customers', [
+  block('Top 30 customers', [
     { header: 'Customer', key: 'name', col: 1, span: 2 },
     { header: 'Revenue', key: 'revenue', col: 3, fmt: INR, align: 'right' },
     { header: 'Share', key: 'share', col: 4, fmt: PCT, align: 'right' },
     { header: 'Invoices', key: 'invoices', col: 5, fmt: '#,##0', align: 'right' },
-  ], customers.slice(0, 10).map((c, i) => ({ name: `${i + 1}.  ${c.name}`, revenue: Number(c.revenue), share: shareOf(c.revenue, total), invoices: Number(c.invoices) })), 3);
-  block('Top 10 products', [
+  ], customers.slice(0, 30).map((c, i) => ({ name: `${i + 1}.  ${c.name}`, revenue: Number(c.revenue), share: shareOf(c.revenue, total), invoices: Number(c.invoices) })), 3);
+  block('Top 30 products', [
     { header: 'Part number', key: 'part_no', col: 1 },
     { header: 'Description', key: 'description', col: 2, span: 3 },
     { header: 'Revenue', key: 'revenue', col: 5, fmt: INR, align: 'right' },
     { header: 'Share', key: 'share', col: 6, fmt: PCT, align: 'right' },
     { header: 'Qty', key: 'qty', col: 7, fmt: NUM, align: 'right' },
-  ], products.slice(0, 10).map((p) => ({ part_no: p.part_no || '', description: p.description, revenue: Number(p.revenue), share: shareOf(p.revenue, total), qty: Number(p.qty) })), 5);
-  block('Revenue by state (top 10)', [
+  ], products.slice(0, 30).map((p) => ({ part_no: p.part_no || '', description: p.description, revenue: Number(p.revenue), share: shareOf(p.revenue, total), qty: Number(p.qty) })), 5);
+  block('Revenue by state (top 30)', [
     { header: 'State', key: 'state', col: 1 },
     { header: 'Revenue', key: 'revenue', col: 2, fmt: INR, align: 'right' },
     { header: 'Share', key: 'share', col: 3, fmt: PCT, align: 'right' },
     { header: 'Customers', key: 'customers', col: 4, fmt: '#,##0', align: 'right' },
     { header: 'Invoices', key: 'invoices', col: 5, fmt: '#,##0', align: 'right' },
-  ], states.slice(0, 10).map((x) => ({ state: x.state, revenue: Number(x.revenue), share: shareOf(x.revenue, total), customers: Number(x.customers), invoices: Number(x.invoices) })), 2);
+  ], states.slice(0, 30).map((x) => ({ state: x.state, revenue: Number(x.revenue), share: shareOf(x.revenue, total), customers: Number(x.customers), invoices: Number(x.invoices) })), 2);
 
   // Long text in the description column of the front page wraps instead of being cut off.
   ws.eachRow((r) => r.eachCell((c) => { if (typeof c.value === 'string' && c.value.length > 32 && !c.isMerged) c.alignment = { ...c.alignment, wrapText: true }; }));
+
+  const ls = sheet(wb, 'Full data', { widths: [13, 14, 18, 36, 18, 16, 19, 46, 12, 18, 19], freeze: 4 });
+  banner(ls, `${year} · Full data: every invoice line (${lines.length.toLocaleString('en-IN')})`, sub, 11);
+  table(ls, 4, [
+    { header: 'Month', key: 'month' },
+    { header: 'Date', key: 'date', fmt: 'dd-mm-yyyy' },
+    { header: 'Invoice', key: 'invoice_no' },
+    { header: 'Customer', key: 'company_name' },
+    { header: 'State', key: 'state' },
+    { header: 'PO no.', key: 'po_no' },
+    { header: 'Part number', key: 'part_no' },
+    { header: 'Description', key: 'product_description' },
+    { header: 'Qty', key: 'qty', fmt: NUM, align: 'right' },
+    { header: 'Price', key: 'price', fmt: INR2, align: 'right' },
+    { header: 'Amount', key: 'total_amount', fmt: INR2, align: 'right' },
+  ], lines.map((l) => ({ ...l, month: `${MONTHS[Number(String(l.date).slice(5, 7)) - 1].slice(0, 3)} ${year}`, date: asDate(l.date), qty: l.qty == null ? null : Number(l.qty), price: l.price == null ? null : Number(l.price), total_amount: Number(l.total_amount) })), { filter: true });
+
 
   // ---- detail sheets ----------------------------------------------------------------------------------------------
   const cs = sheet(wb, 'Customers', { widths: [7, 42, 18, 11, 12, 16, 16, 14], freeze: 4 });
@@ -381,21 +399,6 @@ export async function buildYearWorkbook(year) {
   monthly.forEach((x, j) => { monthTotals[`m${j}`] = x.revenue; });
   const mt = table(mm, 4, mcols, mrows, { total: monthTotals, filter: true });
   mm.addConditionalFormatting({ ref: `C${mt.first}:N${mt.last}`, rules: [{ type: 'colorScale', cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFFFFFFF' }, { argb: 'FF86D9A9' }] }] });
-
-  const ls = sheet(wb, 'All sales lines', { widths: [14, 18, 36, 18, 16, 19, 46, 12, 18, 19], freeze: 4 });
-  banner(ls, `${year} · Every invoice line (${lines.length.toLocaleString('en-IN')})`, sub, 10);
-  table(ls, 4, [
-    { header: 'Date', key: 'date', fmt: 'dd-mm-yyyy' },
-    { header: 'Invoice', key: 'invoice_no' },
-    { header: 'Customer', key: 'company_name' },
-    { header: 'State', key: 'state' },
-    { header: 'PO no.', key: 'po_no' },
-    { header: 'Part number', key: 'part_no' },
-    { header: 'Description', key: 'product_description' },
-    { header: 'Qty', key: 'qty', fmt: NUM, align: 'right' },
-    { header: 'Price', key: 'price', fmt: INR2, align: 'right' },
-    { header: 'Amount', key: 'total_amount', fmt: INR2, align: 'right' },
-  ], lines.map((l) => ({ ...l, date: asDate(l.date), qty: l.qty == null ? null : Number(l.qty), price: l.price == null ? null : Number(l.price), total_amount: Number(l.total_amount) })), { filter: true });
 
   return wb.xlsx.writeBuffer();
 }
