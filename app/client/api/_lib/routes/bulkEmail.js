@@ -1,6 +1,7 @@
 // Sales > Bulk email: one message to many customers (offers, price lists, payment reminders, greetings). Admin only.
 // Each customer gets a separate email, so nobody sees another customer's address. Every attempt is logged (migration 033);
 // without the log table nothing is sent.
+import { failureHint } from '../mail/failureHint.js';
 import { Router } from 'express';
 import db from '../db/index.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
@@ -127,14 +128,16 @@ export function createBulkEmailRouter({ getProvider = getMailProvider, sender = 
         .run(batchId, text(req.body.name) || to[0], to.join(', '), from.address, subject, req.user.id);
       let status = 'FAILED';
       let error = null;
+      let hint = '';
       try {
         status = (await mail.send({ from, to, cc: [], subject, text: fillTemplate(content.message, who), attachments: content.attachment ? [content.attachment] : [] })).status;
       } catch (err) {
         console.error('[bulk-email] send failed:', err?.message);
         error = String(err?.message || 'Provider error').slice(0, 300);
+        hint = failureHint(err);
       }
       await db.prepare(`UPDATE bulk_email_log SET status = ?, error_message = ? WHERE id = ?`).run(status, error, info.lastInsertRowid);
-      if (status === 'FAILED') return res.status(502).json({ error: 'The email could not be sent. Check the sender is connected.' });
+      if (status === 'FAILED') return res.status(502).json({ error: `The email could not be sent. ${hint || 'Check the sender is connected.'}` });
       res.json({ ok: true, simulated: status === 'SIMULATED_NOT_SENT' });
     } catch (err) {
       fail(res, err);
@@ -159,7 +162,7 @@ export function createBulkEmailRouter({ getProvider = getMailProvider, sender = 
     } catch (err) {
       if (err instanceof ValidationError) return fail(res, err);
       console.error('[bulk-email] test send failed:', err);
-      res.status(502).json({ error: 'The test email could not be sent. Check the sender is connected.' });
+      res.status(502).json({ error: `The test email could not be sent. ${failureHint(err) || 'Check the sender is connected.'}` });
     }
   });
 
