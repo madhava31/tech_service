@@ -2,6 +2,7 @@
 // Each customer gets a separate email, so nobody sees another customer's address. Every attempt is logged (migration 033);
 // without the log table nothing is sent.
 import { failureHint } from '../mail/failureHint.js';
+import { parseRecipientRows, readRecipientFile, SHEET_LIMITS } from '../mail/recipientSheet.js';
 import { Router } from 'express';
 import db from '../db/index.js';
 import { createSchemaGuard } from '../db/schemaGuard.js';
@@ -163,6 +164,71 @@ export function createBulkEmailRouter({ getProvider = getMailProvider, sender = 
       if (err instanceof ValidationError) return fail(res, err);
       console.error('[bulk-email] test send failed:', err);
       res.status(502).json({ error: `The test email could not be sent. ${failureHint(err) || 'Check the sender is connected.'}` });
+    }
+  });
+
+  // The rows of an uploaded Excel file, checked, and what each would do to the saved customers: add a new company, add
+  // an address to a company already saved (matched by name), or nothing because it is saved already.
+  async function planFromFile(rows) {
+    const known = new Map((await customers()).map((c) => [String(c.name).replace(/\s+/g, ' ').trim().toLowerCase(), c]));
+    return rows.map((r) => {
+      const key = String(r.company).trim().toLowerCase();
+      const c = r.company ? known.get(key) : null;
+      let action = 'new';
+      if (r.problem) action = 'invalid';
+      else if (!r.company) action = 'no_company';
+      else if (c) action = r.emails.every((e) => c.emails.some((x) => x.toLowerCase() === e.toLowerCase())) ? 'same' : 'add';
+      return { ...r, action, companyId: c ? c.id : null, savedEmails: c ? c.emails : [] };
+    });
+  }
+
+  // POST /api/bulk-email/import/preview { contentBase64 } : reads the Excel file and shows what it holds.
+  router.post('/import/preview', async (req, res) => {
+    try {
+      const raw = Buffer.from(String(req.body?.contentBase64 || ''), 'base64');
+      const rows = parseRecipientRows(await readRecipientFile(raw));
+      if (!rows.length) throw new ValidationError('The file has no customers under the headings.');
+      if (rows.length > SHEET_LIMITS.maxRows) throw new ValidationError(`At most ${SHEET_LIMITS.maxRows} rows per file.`);
+      res.json({ rows: await planFromFile(rows) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // POST /api/bulk-email/import/save { rows: [{ company, contact, email }] } : saves the chosen rows as customers.
+  router.post('/import/save', async (req, res) => {
+    try {
+      const input = (Array.isArray(req.body?.rows) ? req.body.rows : []).slice(0, SHEET_LIMITS.maxRows);
+      if (!input.length) throw new ValidationError('Choose at least one row to save.');
+      const rows = input.map((r, i) => ({
+        row: i + 1,
+        company: String(r?.company ?? '').replace(/\s+/g, ' ').trim().slice(0, 200),
+        contact: String(r?.contact ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
+        emails: addressesOf(r?.email),
+        problem: '',
+      }));
+      const counts = { created: 0, updated: 0, unchanged: 0, skipped: 0 };
+      await db.transaction(async () => {
+        for (const r of rows) {
+          if (!r.company || !r.emails.length) { counts.skipped++; continue; }
+          const c = await db.prepare(`SELECT id, email, contact_person FROM company WHERE lower(btrim(name)) = lower(?)`).get(r.company);
+          if (!c) {
+            await db.prepare(`INSERT INTO company (name, email, contact_person) VALUES (?, ?, ?)`).run(r.company, r.emails.join(', '), r.contact || null);
+            counts.created++;
+            continue;
+          }
+          const all = addressesOf(c.email, ...r.emails);
+          const before = addressesOf(c.email);
+          const newContact = !c.contact_person && r.contact;
+          if (all.length === before.length && !newContact) { counts.unchanged++; continue; }
+          await db.prepare(`UPDATE company SET email = ?, contact_person = COALESCE(NULLIF(contact_person, ''), ?) WHERE id = ?`).run(all.join(', '), r.contact || null, c.id);
+          counts.updated++;
+        }
+      });
+      apiCache.invalidateTags(['companies']);
+      res.json(counts);
+    } catch (err) {
+      fail(res, err);
     }
   });
 

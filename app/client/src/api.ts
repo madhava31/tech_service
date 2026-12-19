@@ -861,6 +861,8 @@ export interface BulkEmailData {
 }
 export interface BulkEmailContent { sender: string; subject: string; message: string; attachment: { filename: string; contentBase64: string } | null }
 export interface BulkEmailResult { companyId: number; name: string; status: 'SENT' | 'SIMULATED_NOT_SENT' | 'FAILED' | 'SKIPPED'; error?: string | null }
+/** One row of an uploaded customer file, and what saving it would do. */
+export interface BulkEmailFileRow { row: number; company: string; contact: string; emails: string[]; problem: string; action: 'new' | 'add' | 'same' | 'invalid' | 'no_company'; companyId: number | null; savedEmails: string[] }
 export interface BulkEmailLogRow { id: number; company_name: string; recipient: string; sender: string; subject: string; status: string; error_message: string | null; created_at: string }
 
 export interface PartQuote {
@@ -1651,6 +1653,10 @@ export const api = {
     history: () => request<{ rows: BulkEmailLogRow[] }>('/bulk-email/history'),
     addEmail: (companyId: number, email: string) => request<{ emails: string[] }>(`/bulk-email/customers/${companyId}/email`, { method: 'POST', body: JSON.stringify({ email }) }),
     sendOne: (body: BulkEmailContent & { batchId: string; to: string; name?: string; contact?: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/send-one', { method: 'POST', body: JSON.stringify(body) }),
+    /** Reads an Excel file of customers (Company, Contact, Email) and shows what it holds. */
+    previewFile: (contentBase64: string) => request<{ rows: BulkEmailFileRow[] }>('/bulk-email/import/preview', { method: 'POST', body: JSON.stringify({ contentBase64 }) }),
+    /** Saves the chosen rows as customers: new companies, or addresses added to companies already saved. */
+    saveFile: (rows: { company: string; contact: string; email: string }[]) => request<{ created: number; updated: number; unchanged: number; skipped: number }>('/bulk-email/import/save', { method: 'POST', body: JSON.stringify({ rows }) }),
     test: (body: BulkEmailContent & { to: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/test', { method: 'POST', body: JSON.stringify(body) }),
     send: (body: BulkEmailContent & { batchId: string; companyIds: number[] }) => request<{ results: BulkEmailResult[] }>('/bulk-email/send', { method: 'POST', body: JSON.stringify(body) }),
   },

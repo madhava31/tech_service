@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type BulkEmailData, type BulkEmailLogRow, type BulkEmailResult } from '../api';
+import { api, type BulkEmailData, type BulkEmailFileRow, type BulkEmailLogRow, type BulkEmailResult } from '../api';
 
 const STARTERS: { label: string; subject: string; message: string }[] = [
   { label: 'Offer / price list', subject: 'Price list from Technicon Services', message: 'Dear {{contact}},\n\nPlease find attached our latest price list for {{name}}.\n\nWe would be glad to send a quotation for anything you need.\n\nRegards,\nTechnicon Services' },
@@ -36,7 +36,12 @@ export default function BulkEmail() {
   const [note, setNote] = useState('');
   const [results, setResults] = useState<BulkEmailResult[]>([]);
   // 'many': ticked customers. 'one': a single email to one typed address (or one chosen customer).
-  const [mode, setMode] = useState<'many' | 'one'>('many');
+  const [mode, setMode] = useState<'many' | 'one' | 'file'>('many');
+  // An uploaded Excel file of customers: its rows (ticked ones are used), and what each does when saved.
+  const [sheet, setSheet] = useState<BulkEmailFileRow[]>([]);
+  const [sheetPicked, setSheetPicked] = useState<Set<number>>(new Set());
+  const [sheetB64, setSheetB64] = useState('');
+  const sheetChosen = sheet.filter((r) => sheetPicked.has(r.row) && r.emails.length);
   const [oneTo, setOneTo] = useState('');
   const [oneId, setOneId] = useState('');
   // the company an email address is being added to
@@ -150,6 +155,82 @@ export default function BulkEmail() {
     }
   };
 
+  const uploadSheet = async (f: File | null) => {
+    setError('');
+    setNote('');
+    setSheet([]);
+    if (!f) return;
+    if (f.size > MAX_FILE) { setError('The file can be at most 3 MB.'); return; }
+    setBusy('sheet');
+    try {
+      const b64 = await readBase64(f);
+      setSheetB64(b64);
+      const r = await api.bulkEmail.previewFile(b64);
+      setSheet(r.rows);
+      setSheetPicked(new Set(r.rows.filter((x) => x.emails.length).map((x) => x.row)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not read the file.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveSheet = async () => {
+    setError('');
+    setNote('');
+    const rows = sheetChosen.filter((r) => r.company);
+    if (!rows.length) { setError('Tick at least one row that has a company name.'); return; }
+    const noName = sheetChosen.length - rows.length;
+    if (!window.confirm(`Save ${rows.length} ${rows.length === 1 ? 'customer' : 'customers'} from the file? New companies are added, and for companies already saved only the new email addresses are added.${noName ? `\n\n${noName} ticked ${noName === 1 ? 'row has' : 'rows have'} no company name and will be skipped.` : ''}`)) return;
+    setBusy('save-sheet');
+    try {
+      const r = await api.bulkEmail.saveFile(rows.map((x) => ({ company: x.company, contact: x.contact, email: x.emails.join(', ') })));
+      setNote(`Saved: ${r.created} new, ${r.updated} updated, ${r.unchanged} already saved${r.skipped ? `, ${r.skipped} skipped` : ''}.`);
+      const d = await api.bulkEmail.data();
+      setData(d);
+      // The same file read again, so the rows now show as saved.
+      const again = await api.bulkEmail.previewFile(sheetB64);
+      setSheet(again.rows);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const sendSheet = async () => {
+    if (!ready() || !data) return;
+    if (!sheetChosen.length) { setError('Tick at least one row with an email address.'); return; }
+    const list = sheetChosen.slice(0, 8).map((r) => `${r.company || r.emails[0]} <${r.emails.join(', ')}>`).join('\n');
+    if (!window.confirm(`Send "${subject.trim()}" to ${sheetChosen.length} ${sheetChosen.length === 1 ? 'recipient' : 'recipients'} from the file, from ${sender}?\n\n${list}${sheetChosen.length > 8 ? `\n…and ${sheetChosen.length - 8} more` : ''}${data.simulated ? '\n\nNo mail provider is connected: nothing will really be sent.' : ''}`)) return;
+    setResults([]);
+    const batchId = `file-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const done: BulkEmailResult[] = [];
+    try {
+      const body = await content();
+      for (let i = 0; i < sheetChosen.length; i++) {
+        const r = sheetChosen[i];
+        setBusy(`Sending ${i + 1} of ${sheetChosen.length}… keep this page open.`);
+        try {
+          const res = await api.bulkEmail.sendOne({ ...body, batchId: `${batchId}-${i}`, to: r.emails.join(', '), name: r.company || undefined, contact: r.contact || undefined });
+          done.push({ companyId: r.row, name: r.company || r.emails[0], status: res.simulated ? 'SIMULATED_NOT_SENT' : 'SENT' });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'Could not send';
+          done.push({ companyId: r.row, name: r.company || r.emails[0], status: 'FAILED', error: msg });
+          if (/daily limit/i.test(msg)) break;
+        }
+        setResults([...done]);
+      }
+      const ok = done.filter((x) => x.status === 'SENT' || x.status === 'SIMULATED_NOT_SENT').length;
+      setNote(`Finished: ${ok} of ${sheetChosen.length} ${data.simulated ? 'simulated (nothing was really sent)' : 'sent'}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Sending stopped.');
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
+
   const problems = results.filter((r) => r.status === 'FAILED' || r.status === 'SKIPPED');
 
   return (
@@ -163,11 +244,12 @@ export default function BulkEmail() {
       {data?.simulated && <div className="ts-warnbox">No mail provider is connected, so sending is only simulated: nothing reaches the customers.</div>}
       {error && <div className="ts-warnbox">{error}</div>}
       {note && <div className="ts-card ts-white text-[13.5px]">{note}</div>}
-      {busy && busy !== 'test' && busy !== 'one' && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
+      {busy && !['test', 'one', 'sheet', 'save-sheet'].includes(busy) && <div className="ts-card ts-white text-[13.5px]">{busy}</div>}
 
       <div className="flex gap-2">
         <button type="button" className={`ts-btn ts-xs ${mode === 'many' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('many')}>Many customers</button>
         <button type="button" className={`ts-btn ts-xs ${mode === 'one' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('one')}>Single email</button>
+        <button type="button" className={`ts-btn ts-xs ${mode === 'file' ? 'ts-dark' : 'ts-ghost'}`} onClick={() => setMode('file')}>From an Excel file</button>
       </div>
 
       {mode === 'one' && (
@@ -190,6 +272,41 @@ export default function BulkEmail() {
               </small>
             )}
           </div>
+        </section>
+      )}
+
+      {mode === 'file' && (
+        <section className="ts-card ts-white flex flex-col gap-3">
+          <b>1. Customers from an Excel file</b>
+          <p className="ts-muted m-0 text-[13px]">The first row needs the headings <b>Company</b>, <b>Contact</b> and <b>Email</b> (Contact is optional). Save them as customers, send the message to them, or both.</p>
+          <input type="file" accept=".xlsx" aria-label="Excel file of customers" onChange={(e) => uploadSheet(e.target.files?.[0] ?? null)} disabled={!!busy} />
+          {busy === 'sheet' && <small className="ts-hint">Reading the file…</small>}
+          {sheet.length > 0 && (
+            <>
+              <div className="flex flex-wrap items-center gap-3 text-[13px]">
+                <span>{sheetChosen.length} of {sheet.length} rows ticked</span>
+                <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setSheetPicked(new Set(sheet.filter((r) => r.emails.length).map((r) => r.row)))}>Tick all valid</button>
+                <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setSheetPicked(new Set())}>Clear</button>
+                <span style={{ flex: 1 }} />
+                <button type="button" className="ts-btn ts-dark ts-xs" onClick={saveSheet} disabled={!!busy || !sheetChosen.length}>{busy === 'save-sheet' ? 'Saving…' : `Save ${sheetChosen.length} to customers`}</button>
+              </div>
+              <div className="max-h-80 overflow-y-auto rounded-lg border border-line2">
+                {sheet.map((r) => (
+                  <label key={r.row} className={`flex flex-wrap items-center gap-2 border-b border-line2 px-3 py-1.5 text-[13px] ${r.emails.length ? 'cursor-pointer' : 'opacity-60'}`}>
+                    <input type="checkbox" disabled={!r.emails.length} checked={sheetPicked.has(r.row) && r.emails.length > 0} onChange={(e) => { const n = new Set(sheetPicked); if (e.target.checked) n.add(r.row); else n.delete(r.row); setSheetPicked(n); }} />
+                    <span className="text-subtle w-10">#{r.row}</span>
+                    <span className="font-medium text-fg">{r.company || '(no company name)'}</span>
+                    {r.contact && <span className="text-subtle">{r.contact}</span>}
+                    <span className="text-subtle truncate">{r.emails.join(', ') || ''}</span>
+                    <span style={{ flex: 1 }} />
+                    <span className={r.action === 'invalid' || r.action === 'no_company' ? 'text-bad' : r.action === 'same' ? 'text-subtle' : 'text-good'}>
+                      {r.action === 'invalid' ? r.problem : r.action === 'no_company' ? 'No company name: can be sent to, not saved' : r.action === 'new' ? 'New customer' : r.action === 'add' ? 'Adds an email to a saved customer' : 'Already saved'}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       )}
 
@@ -258,7 +375,9 @@ export default function BulkEmail() {
           <input type="email" className="ts-fi !w-72" placeholder="Your email, for a test" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
           <button type="button" className="ts-btn ts-ghost" onClick={sendTest} disabled={!!busy || !data?.configured}>{busy === 'test' ? 'Sending…' : 'Send test'}</button>
           <span style={{ flex: 1 }} />
-          {mode === 'many'
+          {mode === 'file'
+            ? <button type="button" className="ts-btn ts-dark" onClick={sendSheet} disabled={!!busy || !data?.configured || !sheetChosen.length}>Send to {sheetChosen.length} from the file</button>
+            : mode === 'many'
             ? <button type="button" className="ts-btn ts-dark" onClick={sendAll} disabled={!!busy || !data?.configured || !chosen.length}>Send to {chosen.length} {chosen.length === 1 ? 'customer' : 'customers'}</button>
             : <button type="button" className="ts-btn ts-dark" onClick={sendOne} disabled={!!busy || !data?.configured || !oneTo.trim()}>{busy === 'one' ? 'Sending…' : 'Send email'}</button>}
         </div>
