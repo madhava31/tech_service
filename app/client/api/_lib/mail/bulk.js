@@ -35,6 +35,18 @@ export function addressesOf(...fields) {
   return out.slice(0, 5);
 }
 
+/**
+ * What a saved email field becomes when the admin replaces a company's addresses with `keep`: the addresses in it
+ * that are still wanted, or null when none is. undefined = nothing to change (it holds no removed address).
+ */
+export function withoutRemoved(field, keep) {
+  const wanted = new Set(keep.map((a) => a.toLowerCase()));
+  const saved = addressesOf(field);
+  const left = saved.filter((a) => wanted.has(a.toLowerCase()));
+  if (left.length === saved.length) return undefined;
+  return left.join(', ') || null;
+}
+
 /** {{name}} = the customer's company, {{contact}} = its contact person ("Sir/Madam" when none is saved). */
 export function fillTemplate(text, { name, contact }) {
   const clean = (v) => String(v || '').replace(/[\r\n\u0000]+/g, ' ').trim();

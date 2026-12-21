@@ -1652,6 +1652,7 @@ export const api = {
     data: () => request<BulkEmailData>('/bulk-email'),
     history: () => request<{ rows: BulkEmailLogRow[] }>('/bulk-email/history'),
     addEmail: (companyId: number, email: string) => request<{ emails: string[] }>(`/bulk-email/customers/${companyId}/email`, { method: 'POST', body: JSON.stringify({ email }) }),
+    changeEmail: (companyId: number, email: string) => request<{ emails: string[] }>(`/bulk-email/customers/${companyId}/email`, { method: 'PUT', body: JSON.stringify({ email }) }),
     sendOne: (body: BulkEmailContent & { batchId: string; to: string; name?: string; contact?: string }) => request<{ ok: boolean; simulated: boolean }>('/bulk-email/send-one', { method: 'POST', body: JSON.stringify(body) }),
     /** Reads an Excel file of customers (Company, Contact, Email) and shows what it holds. */
     previewFile: (contentBase64: string) => request<{ rows: BulkEmailFileRow[] }>('/bulk-email/import/preview', { method: 'POST', body: JSON.stringify({ contentBase64 }) }),

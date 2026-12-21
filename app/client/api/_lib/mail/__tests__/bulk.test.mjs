@@ -19,3 +19,11 @@ describe('bulk email helpers', () => {
     assert.throws(() => parseBulkContent({ subject: 'Hi', message: 'm', attachment: { filename: 'big.pdf', contentBase64: Buffer.alloc(3 * 1024 * 1024 + 1).toString('base64') } }), (e) => e.status === 413);
   });
 });
+
+test('withoutRemoved keeps only the wanted addresses of a contact', async () => {
+  const { withoutRemoved } = await import('../bulk.js');
+  assert.equal(withoutRemoved('old@x.com', ['new@x.com']), null);
+  assert.equal(withoutRemoved('a@x.com / old@x.com', ['A@x.com', 'new@x.com']), 'a@x.com');
+  assert.equal(withoutRemoved('a@x.com', ['a@x.com']), undefined);
+  assert.equal(withoutRemoved('N/A', ['a@x.com']), undefined);
+});

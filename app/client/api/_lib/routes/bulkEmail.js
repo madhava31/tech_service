@@ -12,7 +12,7 @@ import { requireAdminFor } from '../auth/middleware.js';
 import { getMailProvider } from '../mail/index.js';
 import { listSenders, resolveSender } from '../mail/senders.js';
 import { ValidationError, parseAddresses } from '../mail/validate.js';
-import { BULK_LIMITS, addressesOf, fillTemplate, parseBulkContent } from '../mail/bulk.js';
+import { BULK_LIMITS, addressesOf, fillTemplate, parseBulkContent, withoutRemoved } from '../mail/bulk.js';
 
 const COLUMNS = { bulk_email_log: ['id', 'batch_id', 'company_id', 'company_name', 'recipient', 'sender', 'subject', 'status', 'error_message', 'sent_by', 'created_at'] };
 
@@ -103,6 +103,33 @@ export function createBulkEmailRouter({ getProvider = getMailProvider, sender = 
       await db.prepare(`UPDATE company SET email = ? WHERE id = ?`).run(all.join(', '), id);
       apiCache.invalidateTags(['companies']);
       res.json({ emails: all });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  // Replaces a customer's addresses (a wrong or inactive one is corrected). The new ones stay until changed again.
+  // A removed address is also taken off the company's contact persons, or it would still be listed and written to.
+  router.put('/customers/:id/email', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) throw new ValidationError('Invalid customer');
+      const emails = parseAddresses(req.body?.email, 'Email address', { required: true });
+      const found = await db.transaction(async () => {
+        if (!(await db.prepare(`SELECT id FROM company WHERE id = ?`).get(id))) return false;
+        await db.prepare(`UPDATE company SET email = ? WHERE id = ?`).run(emails.join(', '), id);
+        // A database without the contacts table (migration 004) has nothing more to clean.
+        const table = await db.prepare(`SELECT to_regclass('company_contact') IS NOT NULL AS ok`).get();
+        const contacts = table?.ok ? await db.prepare(`SELECT id, email FROM company_contact WHERE company_id = ?`).all(id) : [];
+        for (const contact of contacts) {
+          const next = withoutRemoved(contact.email, emails);
+          if (next !== undefined) await db.prepare(`UPDATE company_contact SET email = ? WHERE id = ?`).run(next, contact.id);
+        }
+        return true;
+      });
+      if (!found) return res.status(404).json({ error: 'Customer not found' });
+      apiCache.invalidateTags(['companies']);
+      res.json({ emails });
     } catch (err) {
       fail(res, err);
     }

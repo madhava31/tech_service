@@ -44,8 +44,8 @@ export default function BulkEmail() {
   const sheetChosen = sheet.filter((r) => sheetPicked.has(r.row) && r.emails.length);
   const [oneTo, setOneTo] = useState('');
   const [oneId, setOneId] = useState('');
-  // the company an email address is being added to
-  const [adding, setAdding] = useState<{ id: number; email: string } | null>(null);
+  // the company whose email address is being added or changed
+  const [adding, setAdding] = useState<{ id: number; email: string; change?: boolean } | null>(null);
 
   const load = () => {
     api.bulkEmail.data().then((d) => {
@@ -73,9 +73,11 @@ export default function BulkEmail() {
     if (!adding) return;
     setError('');
     try {
-      const r = await api.bulkEmail.addEmail(adding.id, adding.email.trim());
+      const save = adding.change ? api.bulkEmail.changeEmail : api.bulkEmail.addEmail;
+      const r = await save(adding.id, adding.email.trim());
       setData((d) => (d ? { ...d, customers: d.customers.map((c) => (c.id === adding.id ? { ...c, emails: r.emails } : c)) } : d));
-      setPicked((p) => new Set([...p, adding.id]));
+      if (!adding.change) setPicked((p) => new Set([...p, adding.id]));
+      else setNote('Email address changed.');
       if (String(adding.id) === oneId) setOneTo(r.emails.join(', '));
       setAdding(null);
     } catch (e) {
@@ -361,9 +363,10 @@ export default function BulkEmail() {
               </label>
               <span style={{ flex: 1 }} />
               {!c.emails.length && adding?.id !== c.id && <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setAdding({ id: c.id, email: '' })}>Add email</button>}
+              {c.emails.length > 0 && adding?.id !== c.id && <button type="button" className="ts-btn ts-ghost ts-xs" aria-label={`Edit email of ${c.name}`} onClick={() => setAdding({ id: c.id, email: c.emails.join(', '), change: true })}>Edit email</button>}
               {adding?.id === c.id && (
                 <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); saveEmail(); }}>
-                  <input type="email" autoFocus required className="ts-fi !w-60 !py-1" placeholder="name@company.com" aria-label={`Email of ${c.name}`} value={adding.email} onChange={(e) => setAdding({ id: c.id, email: e.target.value })} />
+                  <input type="email" multiple autoFocus required className="ts-fi !w-80 !py-1" placeholder="name@company.com" aria-label={`Email of ${c.name}`} value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} />
                   <button type="submit" className="ts-btn ts-dark ts-xs">Save</button>
                   <button type="button" className="ts-btn ts-ghost ts-xs" onClick={() => setAdding(null)}>Cancel</button>
                 </form>
