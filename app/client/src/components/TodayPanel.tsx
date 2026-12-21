@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type TodayStock } from '../api';
+import { putBackLabel } from '../lib/movementLabel';
 
 const n = (v: number) => (Number.isInteger(v) ? v.toLocaleString('en-IN') : v.toLocaleString('en-IN', { maximumFractionDigits: 2 }));
 const TYPE: Record<string, string> = { STOCK_IN: 'Stock in', OPENING_STOCK: 'Opening stock', STOCK_OUT: 'Stock out', RETURN: 'Return', ADJUSTMENT: 'Adjustment', TRANSFER_IN: 'Transfer in', TRANSFER_OUT: 'Transfer out' };
@@ -70,7 +71,7 @@ export function TodayPanel() {
                     <span className="font-mono text-[12.5px] text-fg">{m.part_no}</span>
                     <small className="block text-[11.5px] text-subtle max-w-[300px] truncate" title={m.description}>{m.description}</small>
                   </td>
-                  <td className="text-[12px]">{TYPE[m.movement_type] || m.movement_type}</td>
+                  <td className="text-[12px]">{putBackLabel(m.reference_type) || TYPE[m.movement_type] || m.movement_type}</td>
                   <td className={`ts-r font-semibold ${m.change >= 0 ? 'text-good' : 'text-bad'}`}>{m.change > 0 ? '+' : ''}{n(m.change)}</td>
                 </tr>
               ))}

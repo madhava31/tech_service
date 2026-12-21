@@ -141,6 +141,13 @@ function addMonthSheet(wb, month, period, grid, { filtersText, all }) {
   return { rows: rows.length, sum };
 }
 
+// Stock back because its document was removed or changed: named after the document (as on screen).
+const PUT_BACK_LABEL = {
+  QUOTATION_INVOICE_REMOVED: 'Put back (invoice removed/changed)',
+  DELIVERY_CHALLAN_REMOVED: 'Put back (DC removed/changed)',
+  SALE_REPORT_REMOVED: 'Put back (sale report removed/changed)',
+  DELIVERY_CHALLAN_RETURN: 'Returned on DC',
+};
 const TYPE_LABEL = { STOCK_IN: 'Stock in', OPENING_STOCK: 'Opening stock', STOCK_OUT: 'Stock out', RETURN: 'Return', ADJUSTMENT: 'Adjustment', TRANSFER_IN: 'Transfer in', TRANSFER_OUT: 'Transfer out' };
 
 /** The movements of the period with customer, PO and invoice for invoice stock-outs, receipt and supplier reference for stock-ins. */
@@ -201,7 +208,7 @@ function addMovementsSheet(wb, moves) {
   head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   head.eachCell((cell) => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: HEAD } }; });
   for (const m of moves) {
-    const type = TYPE_LABEL[m.movement_type] || m.movement_type;
+    const type = PUT_BACK_LABEL[m.reference_type] || TYPE_LABEL[m.movement_type] || m.movement_type;
     ws.addRow({ ...m, type, qty: m.change });
   }
   ws.views = [{ state: 'frozen', ySplit: 1 }];

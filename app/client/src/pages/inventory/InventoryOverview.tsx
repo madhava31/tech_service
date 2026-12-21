@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, InventoryOverviewData, InventoryMovementType } from '../../api';
 import { TodayPanel } from '../../components/TodayPanel';
+import { putBackLabel } from '../../lib/movementLabel';
 
 function formatNumber(n: number | undefined | null) {
   return Number(n || 0).toLocaleString('en-IN');
@@ -18,7 +19,7 @@ function formatDate(d: string | null | undefined) {
   });
 }
 
-function MovementTypeBadge({ type }: { type: InventoryMovementType }) {
+function MovementTypeBadge({ type, reference }: { type: InventoryMovementType; reference?: string | null }) {
   const styles: Record<InventoryMovementType, { bg: string; text: string; label: string }> = {
     STOCK_IN: { bg: 'rgb(var(--good-bg))', text: 'rgb(var(--good))', label: 'Stock In' },
     STOCK_OUT: { bg: 'rgb(var(--tile))', text: 'rgb(var(--muted))', label: 'Stock Out' },
@@ -29,7 +30,10 @@ function MovementTypeBadge({ type }: { type: InventoryMovementType }) {
     OPENING_STOCK: { bg: 'rgb(var(--tile))', text: 'rgb(var(--muted))', label: 'Opening Stock' },
   };
 
-  const current = styles[type] || { bg: 'rgb(var(--tile))', text: 'rgb(var(--muted))', label: type };
+  const putBack = putBackLabel(reference);
+  const current = putBack
+    ? { bg: 'rgb(var(--good-bg))', text: 'rgb(var(--good))', label: putBack }
+    : styles[type] || { bg: 'rgb(var(--tile))', text: 'rgb(var(--muted))', label: type };
 
   return (
     <span
@@ -298,12 +302,14 @@ export default function InventoryOverview() {
               <div className="p-6 text-center text-xs text-subtle">No stock movements recorded yet.</div>
             ) : (
               recentMovements.map((mov) => {
-                const isPositive = ['STOCK_IN', 'RETURN', 'TRANSFER_IN', 'OPENING_STOCK'].includes(mov.movement_type);
+                const isPositive = Number(mov.after_on_hand) !== Number(mov.before_on_hand)
+                    ? Number(mov.after_on_hand) > Number(mov.before_on_hand)
+                    : ['STOCK_IN', 'RETURN', 'TRANSFER_IN', 'OPENING_STOCK'].includes(mov.movement_type);
                 return (
                   <div key={mov.id} className="p-3.5 flex items-center justify-between hover:bg-surface transition-colors">
                     <div className="flex flex-col gap-1 min-w-0 pr-3">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <MovementTypeBadge type={mov.movement_type} />
+                        <MovementTypeBadge type={mov.movement_type} reference={mov.reference_type} />
                         <Link
                           to={`/inventory/stock/${mov.product_id}`}
                           className="text-xs font-mono font-medium text-fg hover:text-fg truncate"

@@ -5,6 +5,7 @@ import { api, type InventoryMovement, type MovementCell, type MovementReport, ty
 import { Pagination } from '../../components/Pagination';
 import { NO_MAKE } from '../../lib/stockCompanies';
 import { StatementDownloadModal } from '../../components/StatementDownloadModal';
+import { putBackLabel } from '../../lib/movementLabel';
 
 const PAGE_SIZE = 50;
 // The product column stays put while the days scroll: a fixed width, so it never stretches over the numbers.
@@ -370,7 +371,7 @@ export default function StockMovementReport() {
                               <span className="font-mono">{m.part_no || `#${m.product_id}`}</span>
                             </td>
                           )}
-                          <td className="text-[12px]">{m.movement_type.replace(/_/g, ' ')}</td>
+                          <td className="text-[12px]">{putBackLabel(m.reference_type) || m.movement_type.replace(/_/g, ' ')}</td>
                           <td className={`ts-r ${ch >= 0 ? 'text-good' : 'text-bad'}`}>{ch > 0 ? '+' : ''}{fmt(ch)}</td>
                           <td className="ts-r">{fmt(Number(m.after_on_hand))}</td>
                           <td className="text-[12px]">{m.warehouse_code || m.warehouse_name}</td>
