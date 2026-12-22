@@ -51,6 +51,17 @@ async function findChallan(req, id) {
     )
     .get(id, ...v.params);
   if (!dc) return null;
+  // Made before the customer had an address: the one saved on the customer since is used.
+  if (!String(dc.customer_address || '').trim()) {
+    const c = await db
+      .prepare(
+        `SELECT c.address, c.state FROM company c
+          WHERE c.id = (SELECT company_id FROM quotation WHERE id = ?) OR (?::int IS NULL AND UPPER(BTRIM(c.name)) = UPPER(BTRIM(?)))
+          ORDER BY (COALESCE(BTRIM(c.address), '') <> '') DESC, c.id LIMIT 1`
+      )
+      .get(dc.quotation_id, dc.quotation_id, dc.customer_name || '');
+    if (String(c?.address || '').trim()) dc.customer_address = [c.address, c.state].map((s) => String(s || '').trim()).filter(Boolean).join('\n');
+  }
   const withStock = await dcStockReady();
   dc.items = await db
     .prepare(

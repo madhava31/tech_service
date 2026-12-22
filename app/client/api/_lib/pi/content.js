@@ -110,8 +110,9 @@ export function applyPiContent(pi, items, content) {
       ...pi,
       edited: true,
       company_name: c.name ?? pi.company_name,
-      company_address: c.address ?? pi.company_address,
-      company_state: c.state ?? pi.company_state,
+      // Left empty in the copy (the customer had no address then): the one saved on the customer since prints.
+      company_address: c.address || pi.company_address,
+      company_state: c.state || pi.company_state,
       company_gstin: c.gstin ?? pi.company_gstin,
       company_phone: c.phone ?? pi.company_phone,
       contact_person: c.contact_person ?? pi.contact_person,

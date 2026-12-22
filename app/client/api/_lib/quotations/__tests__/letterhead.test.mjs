@@ -174,3 +174,22 @@ describe('branch-wise stamp, signature, and details isolation', () => {
     assert.notEqual(tsPdf.length, vizagPdf.length, 'PDFs embed distinct branch details and stamp assets');
   });
 });
+
+describe('a city alone is not an address', () => {
+  test('a branch with only its city prints the firm street address, else the one in Settings', () => {
+    const q = { number: 'TSQOT2627/1', branch_name: 'Hyderabad', branch_city: 'Hyderabad', branch_state: 'Telangana' };
+    assert.equal(resolveCompanyDetails(q, settings).address[0], settings.address);
+    assert.equal(resolveCompanyDetails({ ...q, firm_address_line_1: '12 Main Road' }, settings).address[0], '12 Main Road');
+  });
+  test('an AP firm without any street address prints its city and the main office, named Head Office, without the TS GSTIN', () => {
+    const c = resolveCompanyDetails({ number: 'TSAPQOT2627/1', branch_name: 'Vijayawada', branch_city: 'Vijayawada', branch_state: 'Andhra Pradesh' }, settings);
+    assert.deepEqual(c.address, ['Vijayawada, Andhra Pradesh', `Head Office: ${settings.address}`]);
+  });
+  test('a saved branch without a street gives way to a branch of the same firm that has one', () => {
+    const empty = { id: 19, firm_id: 2, branch_name: 'Visakhapatnam', address_line_1: null, is_default: 1 };
+    const q = withLetterhead({ number: 'TSAPQOT2627/9', firm_id: 2, branch_id: 19, firm_name: AP.firm_name, branch_name: 'Visakhapatnam' }, firms, [empty, ...branches]);
+    assert.ok(resolveCompanyDetails(q, settings).address[0].startsWith('D.No 40-1-52'));
+    const noBranch = withLetterhead({ number: 'TSAPQOT2627/9', firm_id: 2 }, firms, [empty, ...branches]);
+    assert.ok(resolveCompanyDetails(noBranch, settings).address[0].startsWith('D.No 40-1-52'));
+  });
+});

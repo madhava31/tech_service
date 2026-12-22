@@ -70,9 +70,18 @@ function resolveCompanyDetails(q, s = {}) {
   const lines = (a1, a2, city, state, pin) => [text(a1), text(a2), [city, state, pin].filter(Boolean).join(', ')].filter(Boolean);
 
   let address = split(q?.branch_doc_address);
-  if (!address.length) address = lines(q?.branch_address_line_1, q?.branch_address_line_2, q?.branch_city, q?.branch_state, q?.branch_pincode);
-  if (!address.length) address = lines(q?.firm_address_line_1, q?.firm_address_line_2, q?.firm_city, q?.firm_state, q?.firm_pincode);
-  if (!address.length && !isVizag) address = text(s.address) ? [text(s.address)] : COMPANY.address;
+  const branchLines = lines(q?.branch_address_line_1, q?.branch_address_line_2, q?.branch_city, q?.branch_state, q?.branch_pincode);
+  const firmLines = lines(q?.firm_address_line_1, q?.firm_address_line_2, q?.firm_city, q?.firm_state, q?.firm_pincode);
+  // A branch or firm saved with only its city is not an address: the next one that has a street prints instead.
+  if (!address.length && (text(q?.branch_address_line_1) || text(q?.branch_address_line_2))) address = branchLines;
+  if (!address.length && (text(q?.firm_address_line_1) || text(q?.firm_address_line_2))) address = firmLines;
+  if (!address.length) {
+    // No street saved for this firm: the main office prints, so the letterhead always has an address. On an AP document it
+    // is named "Head Office", under the branch's city when that is saved, so it is not taken for the AP office.
+    const office = split(s.address).length ? split(s.address) : COMPANY.address;
+    const [first, ...rest] = office;
+    address = isVizag ? [...(branchLines.length ? branchLines : firmLines), `Head Office: ${first}`, ...rest] : office;
+  }
 
   const gstin = text(q?.branch_gstin) || text(q?.firm_gstin) || (!isVizag ? text(s.gstin) : '');
   if (gstin && !address.some((l) => l.toUpperCase().includes('GSTIN'))) address = [...address, `GSTIN: ${gstin}`];

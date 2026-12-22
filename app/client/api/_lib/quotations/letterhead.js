@@ -137,10 +137,13 @@ export function withLetterhead(q, firms = [], branches = [], pickByNumber = firm
   }
 
   const branchOk = savedBranch && Number(savedBranch.firm_id) === Number(firm.id);
-  if (branchOk && !firmChanged && (out.branch_name || out.branch_address_line_1)) return out; // the saved firm and branch print as they are
-  const branch = branchOk
-    ? savedBranch
-    : branches.filter((b) => Number(b.firm_id) === Number(firm.id)).sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.id) - Number(b.id))[0];
+  // A branch without a street address would leave the letterhead empty: another branch of the firm that has one is used.
+  const hasStreet = (b) => !!(clean(b?.address_line_1) || clean(b?.address_line_2));
+  const ofFirm = branches.filter((b) => Number(b.firm_id) === Number(firm.id)).sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.id) - Number(b.id));
+  const firmHasStreet = !!(clean(out.firm_address_line_1) || clean(out.firm_address_line_2));
+  const chosen = branchOk ? savedBranch : ofFirm[0];
+  const branch = !chosen || hasStreet(chosen) || firmHasStreet ? chosen : ofFirm.find(hasStreet) || chosen;
+  if (branchOk && branch === savedBranch && !firmChanged && (out.branch_name || out.branch_address_line_1)) return out; // the saved firm and branch print as they are
   if (branch) {
     for (const [k, col] of Object.entries(BRANCH_FIELDS)) out[k] = branch[col] ?? null;
   } else if (firmChanged) {

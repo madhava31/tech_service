@@ -62,6 +62,11 @@ describe('totals and applying the copy', () => {
     assert.equal(items[0].tax_percent, 18);
     assert.equal(items[0].unit, 'Pack of 100');
   });
+  test('an address left empty in the copy prints the one saved on the customer', () => {
+    const c = parsePiContent(good());
+    c.customer.address = '';
+    assert.equal(applyPiContent({ id: 5, company_address: 'Saved later' }, [], c).pi.company_address, 'Saved later');
+  });
   test('without a copy nothing changes', () => {
     const base = { id: 5, company_name: 'Old Co' };
     const its = [{ id: 1 }];
